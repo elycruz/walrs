@@ -266,7 +266,7 @@ mod derive_tests {
 
   #[test]
   fn test_break_on_failure_const() {
-    assert!(StrictForm::BREAK_ON_FAILURE);
+    const { assert!(StrictForm::BREAK_ON_FAILURE) };
   }
 
   #[test]

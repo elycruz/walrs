@@ -55,7 +55,7 @@
 //!
 //! When fields are known at compile time, define a struct and either implement
 //! [`Fieldset`] manually or use `#[derive(Fieldset)]` (behind the `derive`
-//! feature, re-exported as [`DeriveFieldset`]). You get statically-checked
+//! feature, re-exported as `DeriveFieldset`). You get statically-checked
 //! fields, native Rust types, and per-field `sanitize()` semantics.
 
 #[macro_use]
@@ -90,3 +90,10 @@ pub use walrs_fieldset_derive::Fieldset as DeriveFieldset;
 pub use fieldset::FieldsetAsync;
 
 pub use rule::{Condition, Rule, RuleResult};
+
+/// Crates referenced by `#[derive(Fieldset)]` output. Not public API.
+#[doc(hidden)]
+pub mod __private {
+  pub use walrs_filter;
+  pub use walrs_validation;
+}

@@ -109,7 +109,7 @@ fn main() {
 - `Option<T>` handling
 - Custom validators and filters
 
-See [`crates/fieldset_derive/README.md`](../fieldset_derive/README.md) for the full proc-macro reference (annotation tables, cross-field validation, async, etc.).
+See the [`walrs_fieldset_derive` README](https://github.com/elycruz/walrs/blob/main/crates/fieldset_derive/README.md) for the full proc-macro reference (annotation tables, cross-field validation, async, etc.).
 
 ### Async (`FieldsetAsync`)
 
@@ -134,21 +134,21 @@ Top-level re-exports from `walrs_fieldfilter` (see `src/lib.rs`):
 
 ```toml
 [dependencies]
-walrs_fieldfilter = { path = "../fieldfilter" }
+walrs_fieldfilter = "0.1"
 ```
 
 ### With derive macro
 
 ```toml
 [dependencies]
-walrs_fieldfilter = { path = "../fieldfilter", features = ["derive"] }
+walrs_fieldfilter = { version = "0.1", features = ["derive"] }
 ```
 
 ### With derive + async
 
 ```toml
 [dependencies]
-walrs_fieldfilter = { path = "../fieldfilter", features = ["derive", "async"] }
+walrs_fieldfilter = { version = "0.1", features = ["derive", "async"] }
 ```
 
 ### Feature flags

@@ -3,8 +3,15 @@ name = "walrs_fieldfilter"
 version = "0.1.0"
 authors = ["Ely De La Cruz <elycruz@elycruz.com>"]
 edition = "2024"
+rust-version = "1.88"
+description = "Field-level and struct-level validation and filtering for form processing"
 license = "Elastic-2.0"
-include = ["src/**/*", "Cargo.toml"]
+repository = "https://github.com/elycruz/walrs"
+documentation = "https://docs.rs/walrs_fieldfilter"
+readme = "README.md"
+keywords = ["validation", "filter", "forms", "input", "sanitize"]
+categories = ["web-programming", "data-structures"]
+include = ["src/**/*", "examples/**/*", "tests/**/*", "benches/**/*", "README.md", "CHANGELOG.md", "LICENSE", "Cargo.toml"]
 
 [package.metadata.docs.rs]
 all-features = true
@@ -20,9 +27,9 @@ derive_builder = "0.13.0"
 serde = { version = "1.0.103", features = ["derive"] }
 serde_json = "1.0.82"
 indexmap = { version = "2", features = ["serde"] }
-walrs_filter = { path = "../filter", features = ["validation"] }
-walrs_validation = { path = "../validation" }
-walrs_fieldset_derive = { path = "../fieldset_derive", optional = true }
+walrs_filter = { version = "0.1.0", path = "../filter", features = ["validation"] }
+walrs_validation = { version = "0.1.0", path = "../validation" }
+walrs_fieldset_derive = { version = "0.1.0", path = "../fieldset_derive", optional = true }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros"] }

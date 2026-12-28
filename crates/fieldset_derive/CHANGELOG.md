@@ -4,14 +4,22 @@ All notable changes to `walrs_fieldset_derive` are documented here. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this crate
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.1.0] - Unreleased
 
-The crate is still pre-publish; nothing has shipped to crates.io yet. The
-notes below describe breaking changes that have landed on `main` since the
-crate was created and will be folded into the eventual `0.1.0` release.
+Initial crates.io release. The notes below describe changes that landed on
+`main` before the first publish.
+
+### Release preparation
+
+- Minimum supported Rust version is 1.88.
+- Generated code resolves `walrs_validation` and `walrs_filter` through
+  `walrs_fieldfilter`, so neither needs to be a direct dependency.
+- `#[fieldset(async)]` no longer wraps the generated `FieldsetAsync` impl in
+  `#[cfg(feature = "async")]`. Enabling `walrs_fieldfilter`'s `async` feature
+  is now sufficient; the consuming crate does not need its own `async` feature.
 
 Removes the dynamic `FormData` bridge. See
-[`md/plans/2026-04-25-dynamic-path-removal.md`](../../md/plans/2026-04-25-dynamic-path-removal.md)
+[`md/plans/2026-04-25-dynamic-path-removal.md`](https://github.com/elycruz/walrs/blob/main/md/plans/2026-04-25-dynamic-path-removal.md)
 and [issue #267](https://github.com/elycruz/walrs/issues/267) for context.
 
 ### Removed (breaking)

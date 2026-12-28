@@ -281,15 +281,17 @@ macro_rules! impl_numeric_try_filter_op {
                         }
                         // String-oriented conversions (`ToBool`, `ToInt`, `ToFloat`,
                         // `UrlDecode`) are only meaningful for `TryFilterOp<String>`.
-                        // Constructing one with a numeric `T` is a programming error —
-                        // panic loudly rather than silently pass the value through.
+                        // Constructing one with a numeric `T` is a misconfiguration.
+                        // These enums are deserializable, so it is reported as a
+                        // `FilterError` rather than a panic.
                         TryFilterOp::ToBool
                         | TryFilterOp::ToInt
                         | TryFilterOp::ToFloat
-                        | TryFilterOp::UrlDecode => unreachable!(
-                            "string-oriented TryFilterOp variant applied to numeric TryFilterOp<{}>; these variants are only valid for TryFilterOp<String>",
-                            stringify!($t)
-                        ),
+                        | TryFilterOp::UrlDecode => Err(FilterError::new(concat!(
+                            "string-oriented TryFilterOp variant applied to numeric TryFilterOp<",
+                            stringify!($t),
+                            ">; these variants are only valid for TryFilterOp<String>"
+                        ))),
                         TryFilterOp::TryCustom(f) => f(value),
                     }
                 }
@@ -792,32 +794,24 @@ mod tests {
   // ---- Numeric types reject string-oriented conversions ----
 
   #[test]
-  #[should_panic(expected = "string-oriented TryFilterOp variant applied to numeric")]
-  fn test_numeric_to_int_panics() {
-    // `ToInt` on a numeric `TryFilterOp<T>` is a misconfiguration — the variant is
-    // only meaningful for `TryFilterOp<String>`.
-    let op = TryFilterOp::<i32>::ToInt;
-    let _ = op.try_apply(42);
+  fn test_numeric_string_only_variants_error() {
+    // String-only variants on a numeric `TryFilterOp<T>` are a misconfiguration
+    // (reachable via deserialized config) and must error, not panic.
+    let expected = "string-oriented TryFilterOp variant applied to numeric";
+    let err = TryFilterOp::<i32>::ToInt.try_apply(42).unwrap_err();
+    assert!(err.to_string().contains(expected), "{err}");
+    assert!(err.to_string().contains("TryFilterOp<i32>"), "{err}");
+    assert!(TryFilterOp::<f64>::ToBool.try_apply(1.0).is_err());
+    assert!(TryFilterOp::<i64>::ToFloat.try_apply(1).is_err());
+    assert!(TryFilterOp::<u32>::UrlDecode.try_apply(1).is_err());
   }
 
   #[test]
-  #[should_panic(expected = "string-oriented TryFilterOp variant applied to numeric")]
-  fn test_numeric_to_bool_panics() {
-    let op = TryFilterOp::<f64>::ToBool;
-    let _ = op.try_apply(1.0);
-  }
-
-  #[test]
-  #[should_panic(expected = "string-oriented TryFilterOp variant applied to numeric")]
-  fn test_numeric_to_float_panics() {
-    let op = TryFilterOp::<i64>::ToFloat;
-    let _ = op.try_apply(1);
-  }
-
-  #[test]
-  #[should_panic(expected = "string-oriented TryFilterOp variant applied to numeric")]
-  fn test_numeric_url_decode_panics() {
-    let op = TryFilterOp::<u32>::UrlDecode;
-    let _ = op.try_apply(1);
+  fn test_numeric_string_only_variant_in_chain_errors() {
+    let op: TryFilterOp<i32> = TryFilterOp::Chain(vec![
+      TryFilterOp::Infallible(FilterOp::Clamp { min: 0, max: 10 }),
+      TryFilterOp::ToInt,
+    ]);
+    assert!(op.try_apply(5).is_err());
   }
 }

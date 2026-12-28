@@ -25,3 +25,24 @@ jobs:
 
     - name: Run tests
       run: cargo test --workspace --all-features --verbose
+
+  # The crates.io-bound crates must build on stable and on the declared MSRV.
+  # `walrs_filter`'s `fn_traits`/`nightly` features are nightly-only, so
+  # features are listed explicitly instead of using `--all-features`.
+  publishable:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        toolchain: [ stable, "1.88" ]
+    env:
+      CRATES: -p walrs_validation -p walrs_filter -p walrs_fieldset_derive -p walrs_fieldfilter
+      FEATURES: walrs_validation/async,walrs_validation/chrono,walrs_validation/jiff,walrs_fieldfilter/derive,walrs_fieldfilter/async
+
+    steps:
+    - uses: actions/checkout@v3
+    - uses: dtolnay/rust-toolchain@master
+      with:
+        toolchain: ${{ matrix.toolchain }}
+
+    - name: Run tests
+      run: cargo test $CRATES --features $FEATURES --verbose

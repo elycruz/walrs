@@ -2,10 +2,16 @@
 name = "walrs_fieldset_derive"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.88"
 authors = ["Ely De La Cruz <elycruz@elycruz.com>"]
 description = "Derive macro for walrs_fieldfilter Fieldset trait"
 license = "Elastic-2.0"
-include = ["src/**/*", "Cargo.toml"]
+repository = "https://github.com/elycruz/walrs"
+documentation = "https://docs.rs/walrs_fieldset_derive"
+readme = "README.md"
+keywords = ["validation", "filter", "derive", "forms", "macro"]
+categories = ["web-programming", "development-tools::procedural-macro-helpers"]
+include = ["src/**/*", "examples/**/*", "tests/**/*", "benches/**/*", "README.md", "CHANGELOG.md", "LICENSE", "Cargo.toml"]
 
 [lib]
 proc-macro = true

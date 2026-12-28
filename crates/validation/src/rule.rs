@@ -96,6 +96,14 @@ impl TryFrom<&str> for CompiledPattern {
   }
 }
 
+impl std::str::FromStr for CompiledPattern {
+  type Err = regex::Error;
+
+  fn from_str(pattern: &str) -> Result<Self, Self::Err> {
+    Self::try_from(pattern)
+  }
+}
+
 impl TryFrom<String> for CompiledPattern {
   type Error = regex::Error;
 
@@ -128,8 +136,9 @@ pub type RuleResult = Result<(), Violation>;
 
 /// Type alias for the async custom validation function pointer used by `Rule::CustomAsync`.
 #[cfg(feature = "async")]
-pub type CustomAsyncFn<T> =
-  Arc<dyn Fn(&T) -> Pin<Box<dyn std::future::Future<Output = RuleResult> + Send + '_>> + Send + Sync>;
+pub type CustomAsyncFn<T> = Arc<
+  dyn Fn(&T) -> Pin<Box<dyn std::future::Future<Output = RuleResult> + Send + '_>> + Send + Sync,
+>;
 
 // ============================================================================
 // Condition Enum
@@ -897,6 +906,13 @@ impl<T> Rule<T> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn test_compiled_pattern_from_str() {
+    let cp: CompiledPattern = r"^\d+$".parse().unwrap();
+    assert!(cp.0.is_match("123"));
+    assert!("(".parse::<CompiledPattern>().is_err());
+  }
   use crate::traits::{Validate, ValidateRef};
 
   #[test]
