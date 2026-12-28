@@ -113,7 +113,7 @@ Use `#[cross_validate(fn_name)]` for validating relationships between fields:
 
 ```rust
 use walrs_fieldfilter::{DeriveFieldset, Fieldset, RuleResult};
-use walrs_validation::{Violation, ViolationType};
+use walrs_fieldfilter::{Violation, ViolationType};
 
 #[derive(Debug, DeriveFieldset)]
 #[cross_validate(check_passwords_match)]
@@ -184,7 +184,7 @@ Add `#[fieldset(async)]` to also emit a `FieldsetAsync` impl. Use
 
 ```rust
 use walrs_fieldfilter::{DeriveFieldset, FieldsetAsync};
-use walrs_validation::{ValidatorResult, Violation, ViolationType};
+use walrs_fieldfilter::{ValidatorResult, Violation, ViolationType};
 
 async fn check_unique_username(name: &str) -> ValidatorResult {
     // Pretend this is a database lookup.
@@ -285,7 +285,7 @@ Provide a custom validation function:
 
 ```rust
 use walrs_fieldfilter::{DeriveFieldset, Fieldset, RuleResult};
-use walrs_validation::{Violation, ViolationType};
+use walrs_fieldfilter::{Violation, ViolationType};
 
 #[derive(Debug, DeriveFieldset)]
 struct Product {

@@ -14,8 +14,8 @@ Unified field configuration for validation and filtering:
 
 ```rust
 use walrs_fieldfilter::{Field, FieldBuilder};
-use walrs_filter::FilterOp;
-use walrs_validation::Rule;
+use walrs_fieldfilter::FilterOp;
+use walrs_fieldfilter::Rule;
 
 // Simple field with just a rule (filters are optional)
 let required_field: Field<String> = FieldBuilder::default()
@@ -40,7 +40,7 @@ assert!(sanitized_field.validate("hello".to_string()).is_ok());
 Serializable filter operations for value transformation (defined in `walrs_filter`, re-exported here):
 
 ```rust
-use walrs_filter::FilterOp;
+use walrs_fieldfilter::FilterOp;
 
 let filters: Vec<FilterOp<String>> = vec![
     FilterOp::Trim,
@@ -123,7 +123,8 @@ Top-level re-exports from `walrs_fieldfilter` (see `src/lib.rs`):
 
 - **Core**: `Field<T>`, `FieldBuilder`, `Fieldset`, `Rule`, `RuleResult`, `Condition`
 - **Filtering** (re-exported from `walrs_filter`): `FilterOp`, `TryFilterOp`, `FilterError`
-- **Violations** (re-exported from `walrs_validation`): `Violation`, `Violations`, `FieldsetViolations`, `ViolationType`, `ViolationMessage`, `Message`, `MessageContext`, `MessageParams`, `Attributes`, `IsEmpty`
+- **Violations** (re-exported from `walrs_validation`): `Violation`, `Violations`, `FieldsetViolations`, `ViolationType`, `ViolationMessage`, `Message`, `MessageContext`, `MessageParams`, `Attributes`, `IsEmpty`, `ValidatorResult`
+- **Whole crates**: `walrs_fieldfilter::validation` (`walrs_validation`) and `walrs_fieldfilter::filter` (`walrs_filter`), so `walrs_fieldfilter` can be your only dependency
 - **Convenience**: `IndexMap` (re-exported from `indexmap`, used for ordered field iteration)
 - **Derive macro** (feature `derive`): `DeriveFieldset` — alias for `walrs_fieldset_derive::Fieldset`
 - **Async** (feature `async`): `FieldsetAsync`, `ValidateAsync`, `ValidateRefAsync`

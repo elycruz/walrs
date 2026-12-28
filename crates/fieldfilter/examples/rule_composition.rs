@@ -5,7 +5,9 @@
 //!
 //! Run with: `cargo run --example rule_composition`
 
-use walrs_validation::{Condition, IpOptions, Rule, UriOptions, Validate, ValidateRef};
+use walrs_fieldfilter::validation::{
+  Condition, IpOptions, Rule, UriOptions, Validate, ValidateRef,
+};
 
 fn main() {
   println!("=== Rule<T> Composition Examples ===\n");

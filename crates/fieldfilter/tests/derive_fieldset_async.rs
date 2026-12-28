@@ -6,7 +6,7 @@
 #![cfg(all(feature = "derive", feature = "async"))]
 
 use walrs_fieldfilter::{DeriveFieldset, Fieldset, FieldsetAsync};
-use walrs_validation::{ValidatorResult, Violation, ViolationType};
+use walrs_fieldfilter::{ValidatorResult, Violation, ViolationType};
 
 // Async validator used by the derive — must take the field's `&str`/`&T` view
 // and return a `ValidatorResult`.

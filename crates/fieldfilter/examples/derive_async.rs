@@ -5,7 +5,7 @@
 //! Run with: `cargo run --example derive_async --features derive,async -p walrs_fieldfilter`
 
 use walrs_fieldfilter::{DeriveFieldset, FieldsetAsync};
-use walrs_validation::{ValidatorResult, Violation, ViolationType};
+use walrs_fieldfilter::{ValidatorResult, Violation, ViolationType};
 
 async fn check_unique_username(name: &str) -> ValidatorResult {
   // Pretend this is a database lookup.

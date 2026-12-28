@@ -3,7 +3,7 @@
 #[cfg(feature = "derive")]
 mod derive_tests {
   use walrs_fieldfilter::{DeriveFieldset, Fieldset};
-  use walrs_validation::{Violation, ViolationType};
+  use walrs_fieldfilter::{Violation, ViolationType};
 
   // =========================================================================
   // Test 1: Simple struct with string validation + filters
@@ -144,7 +144,7 @@ mod derive_tests {
     confirm: String,
   }
 
-  fn passwords_match(form: &PasswordForm) -> walrs_validation::RuleResult {
+  fn passwords_match(form: &PasswordForm) -> walrs_fieldfilter::RuleResult {
     if form.password == form.confirm {
       Ok(())
     } else {

@@ -145,7 +145,7 @@ fn derive_fieldset_impl(input: DeriveInput) -> syn::Result<proc_macro2::TokenStr
 
         fn filter_async(
           self,
-        ) -> impl ::core::future::Future<Output = ::core::result::Result<Self, walrs_fieldfilter::__private::walrs_validation::FieldsetViolations>> + Send {
+        ) -> impl ::core::future::Future<Output = ::core::result::Result<Self, walrs_fieldfilter::validation::FieldsetViolations>> + Send {
           async move { <Self as walrs_fieldfilter::Fieldset>::filter(self) }
         }
       }

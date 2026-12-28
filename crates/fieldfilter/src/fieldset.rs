@@ -17,7 +17,7 @@ use std::future::Future;
 ///
 /// ```rust
 /// use walrs_fieldfilter::Fieldset;
-/// use walrs_validation::FieldsetViolations;
+/// use walrs_fieldfilter::FieldsetViolations;
 ///
 /// struct LoginForm {
 ///     email: String,

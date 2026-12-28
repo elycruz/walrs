@@ -15,8 +15,8 @@
 //!
 //! ```rust
 //! use walrs_fieldfilter::{Field, FieldBuilder, TryFilterOp, FilterError};
-//! use walrs_filter::FilterOp;
-//! use walrs_validation::Rule;
+//! use walrs_fieldfilter::FilterOp;
+//! use walrs_fieldfilter::Rule;
 //! use std::sync::Arc;
 //!
 //! // Create a field with filters and rule (use Rule::All for multiple rules)
@@ -71,8 +71,8 @@ pub use indexmap::IndexMap;
 
 // Re-export types from walrs_validation
 pub use walrs_validation::{
-  Attributes, FieldsetViolations, IsEmpty, Message, MessageContext, MessageParams, Violation,
-  ViolationMessage, ViolationType, Violations,
+  Attributes, FieldsetViolations, IsEmpty, Message, MessageContext, MessageParams, ValidatorResult,
+  Violation, ViolationMessage, ViolationType, Violations,
 };
 
 #[cfg(feature = "async")]
@@ -91,9 +91,9 @@ pub use fieldset::FieldsetAsync;
 
 pub use rule::{Condition, Rule, RuleResult};
 
-/// Crates referenced by `#[derive(Fieldset)]` output. Not public API.
-#[doc(hidden)]
-pub mod __private {
-  pub use walrs_filter;
-  pub use walrs_validation;
-}
+/// The full `walrs_filter` crate, so it need not be a direct dependency.
+/// `#[derive(Fieldset)]` output resolves filter types through this path.
+pub use walrs_filter as filter;
+/// The full `walrs_validation` crate, so it need not be a direct dependency.
+/// `#[derive(Fieldset)]` output resolves validation types through this path.
+pub use walrs_validation as validation;

@@ -7,7 +7,7 @@
 
 #![allow(deprecated)]
 
-use walrs_filter::FilterOp;
+use walrs_fieldfilter::FilterOp;
 
 fn main() {
   println!("=== FilterOp<T> Examples ===\n");

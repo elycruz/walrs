@@ -10,7 +10,7 @@ pub fn gen_filter(fields: &[FieldInfo]) -> TokenStream {
   let field_names: Vec<&syn::Ident> = fields.iter().map(|f| &f.ident).collect();
 
   quote! {
-    fn filter(self) -> ::core::result::Result<Self, walrs_fieldfilter::__private::walrs_validation::FieldsetViolations> {
+    fn filter(self) -> ::core::result::Result<Self, walrs_fieldfilter::validation::FieldsetViolations> {
       #(#field_filters)*
       ::core::result::Result::Ok(Self {
         #(#field_names),*
@@ -101,7 +101,7 @@ fn gen_option_string_filter(field: &FieldInfo, has_try: bool) -> TokenStream {
     quote! {
       let #field_name = match self.#field_name {
         ::core::option::Option::Some(v) => {
-          let result = (|| -> ::core::result::Result<String, walrs_fieldfilter::__private::walrs_validation::FieldsetViolations> {
+          let result = (|| -> ::core::result::Result<String, walrs_fieldfilter::validation::FieldsetViolations> {
             ::core::result::Result::Ok({ #inner_steps })
           })();
           match result {
@@ -162,7 +162,7 @@ fn gen_nested_filter(field: &FieldInfo) -> TokenStream {
             match walrs_fieldfilter::Fieldset::filter(v) {
               ::core::result::Result::Ok(filtered) => ::core::option::Option::Some(filtered),
               ::core::result::Result::Err(e) => {
-                let mut fv = walrs_fieldfilter::__private::walrs_validation::FieldsetViolations::new();
+                let mut fv = walrs_fieldfilter::validation::FieldsetViolations::new();
                 fv.merge_prefixed(#field_name_str, e);
                 return ::core::result::Result::Err(fv);
               }
@@ -176,7 +176,7 @@ fn gen_nested_filter(field: &FieldInfo) -> TokenStream {
       quote! {
         let #field_name = walrs_fieldfilter::Fieldset::filter(self.#field_name)
           .map_err(|e| {
-            let mut fv = walrs_fieldfilter::__private::walrs_validation::FieldsetViolations::new();
+            let mut fv = walrs_fieldfilter::validation::FieldsetViolations::new();
             fv.merge_prefixed(#field_name_str, e);
             fv
           })?;
@@ -192,8 +192,8 @@ fn emit_try_filter_step(op: TokenStream, src: &TokenStream, fname: &str) -> Toke
     let filtered = #op
       .try_apply(#src)
       .map_err(|e| {
-        let mut fv = walrs_fieldfilter::__private::walrs_validation::FieldsetViolations::new();
-        let violation: walrs_fieldfilter::__private::walrs_validation::Violation = e.into();
+        let mut fv = walrs_fieldfilter::validation::FieldsetViolations::new();
+        let violation: walrs_fieldfilter::validation::Violation = e.into();
         fv.add(#fname, violation);
         fv
       })?;
@@ -220,23 +220,23 @@ fn gen_filter_steps(
 
     match filter {
       FilterAttr::Trim => {
-        steps.push(quote! { let filtered = walrs_fieldfilter::__private::walrs_filter::FilterOp::<String>::Trim.apply(#src); });
+        steps.push(quote! { let filtered = walrs_fieldfilter::filter::FilterOp::<String>::Trim.apply(#src); });
       }
       FilterAttr::Lowercase => {
         steps
-          .push(quote! { let filtered = walrs_fieldfilter::__private::walrs_filter::FilterOp::<String>::Lowercase.apply(#src); });
+          .push(quote! { let filtered = walrs_fieldfilter::filter::FilterOp::<String>::Lowercase.apply(#src); });
       }
       FilterAttr::Uppercase => {
         steps
-          .push(quote! { let filtered = walrs_fieldfilter::__private::walrs_filter::FilterOp::<String>::Uppercase.apply(#src); });
+          .push(quote! { let filtered = walrs_fieldfilter::filter::FilterOp::<String>::Uppercase.apply(#src); });
       }
       FilterAttr::StripTags => {
         steps
-          .push(quote! { let filtered = walrs_fieldfilter::__private::walrs_filter::FilterOp::<String>::StripTags.apply(#src); });
+          .push(quote! { let filtered = walrs_fieldfilter::filter::FilterOp::<String>::StripTags.apply(#src); });
       }
       FilterAttr::HtmlEntities => {
         steps.push(
-          quote! { let filtered = walrs_fieldfilter::__private::walrs_filter::FilterOp::<String>::HtmlEntities.apply(#src); },
+          quote! { let filtered = walrs_fieldfilter::filter::FilterOp::<String>::HtmlEntities.apply(#src); },
         );
       }
       FilterAttr::Slug { max_length } => {
@@ -245,96 +245,96 @@ fn gen_filter_steps(
           None => quote! { ::core::option::Option::None },
         };
         steps.push(
-          quote! { let filtered = walrs_fieldfilter::__private::walrs_filter::FilterOp::<String>::Slug { max_length: #ml }.apply(#src); },
+          quote! { let filtered = walrs_fieldfilter::filter::FilterOp::<String>::Slug { max_length: #ml }.apply(#src); },
         );
       }
       FilterAttr::Truncate { max_length } => {
         let n = *max_length;
         steps.push(
-          quote! { let filtered = walrs_fieldfilter::__private::walrs_filter::FilterOp::<String>::Truncate { max_length: #n }.apply(#src); },
+          quote! { let filtered = walrs_fieldfilter::filter::FilterOp::<String>::Truncate { max_length: #n }.apply(#src); },
         );
       }
       FilterAttr::Replace { from, to } => {
         steps.push(
-          quote! { let filtered = walrs_fieldfilter::__private::walrs_filter::FilterOp::<String>::Replace { from: #from.to_string(), to: #to.to_string() }.apply(#src); },
+          quote! { let filtered = walrs_fieldfilter::filter::FilterOp::<String>::Replace { from: #from.to_string(), to: #to.to_string() }.apply(#src); },
         );
       }
       FilterAttr::Custom(path) => {
         steps.push(
-          quote! { let filtered = walrs_fieldfilter::__private::walrs_filter::FilterOp::<String>::Custom(::std::sync::Arc::new(#path)).apply(#src); },
+          quote! { let filtered = walrs_fieldfilter::filter::FilterOp::<String>::Custom(::std::sync::Arc::new(#path)).apply(#src); },
         );
       }
       FilterAttr::TryCustom(path) => {
         steps.push(emit_try_filter_step(
-          quote! { walrs_fieldfilter::__private::walrs_filter::TryFilterOp::<String>::TryCustom(::std::sync::Arc::new(#path)) },
+          quote! { walrs_fieldfilter::filter::TryFilterOp::<String>::TryCustom(::std::sync::Arc::new(#path)) },
           &src,
           field_name_str,
         ));
       }
       FilterAttr::Digits => {
-        steps.push(quote! { let filtered = walrs_fieldfilter::__private::walrs_filter::FilterOp::<String>::Digits.apply(#src); });
+        steps.push(quote! { let filtered = walrs_fieldfilter::filter::FilterOp::<String>::Digits.apply(#src); });
       }
       FilterAttr::Alnum { allow_whitespace } => {
         let aw = *allow_whitespace;
         steps.push(
-          quote! { let filtered = walrs_fieldfilter::__private::walrs_filter::FilterOp::<String>::Alnum { allow_whitespace: #aw }.apply(#src); },
+          quote! { let filtered = walrs_fieldfilter::filter::FilterOp::<String>::Alnum { allow_whitespace: #aw }.apply(#src); },
         );
       }
       FilterAttr::Alpha { allow_whitespace } => {
         let aw = *allow_whitespace;
         steps.push(
-          quote! { let filtered = walrs_fieldfilter::__private::walrs_filter::FilterOp::<String>::Alpha { allow_whitespace: #aw }.apply(#src); },
+          quote! { let filtered = walrs_fieldfilter::filter::FilterOp::<String>::Alpha { allow_whitespace: #aw }.apply(#src); },
         );
       }
       FilterAttr::StripNewlines => {
         steps.push(
-          quote! { let filtered = walrs_fieldfilter::__private::walrs_filter::FilterOp::<String>::StripNewlines.apply(#src); },
+          quote! { let filtered = walrs_fieldfilter::filter::FilterOp::<String>::StripNewlines.apply(#src); },
         );
       }
       FilterAttr::NormalizeWhitespace => {
         steps.push(
-          quote! { let filtered = walrs_fieldfilter::__private::walrs_filter::FilterOp::<String>::NormalizeWhitespace.apply(#src); },
+          quote! { let filtered = walrs_fieldfilter::filter::FilterOp::<String>::NormalizeWhitespace.apply(#src); },
         );
       }
       FilterAttr::AllowChars { set } => {
         steps.push(
-          quote! { let filtered = walrs_fieldfilter::__private::walrs_filter::FilterOp::<String>::AllowChars { set: #set.to_string() }.apply(#src); },
+          quote! { let filtered = walrs_fieldfilter::filter::FilterOp::<String>::AllowChars { set: #set.to_string() }.apply(#src); },
         );
       }
       FilterAttr::DenyChars { set } => {
         steps.push(
-          quote! { let filtered = walrs_fieldfilter::__private::walrs_filter::FilterOp::<String>::DenyChars { set: #set.to_string() }.apply(#src); },
+          quote! { let filtered = walrs_fieldfilter::filter::FilterOp::<String>::DenyChars { set: #set.to_string() }.apply(#src); },
         );
       }
       FilterAttr::UrlEncode => {
         steps.push(
-          quote! { let filtered = walrs_fieldfilter::__private::walrs_filter::FilterOp::<String>::UrlEncode { encode_unreserved: false }.apply(#src); },
+          quote! { let filtered = walrs_fieldfilter::filter::FilterOp::<String>::UrlEncode { encode_unreserved: false }.apply(#src); },
         );
       }
       FilterAttr::ToBool => {
         steps.push(emit_try_filter_step(
-          quote! { walrs_fieldfilter::__private::walrs_filter::TryFilterOp::<String>::ToBool },
+          quote! { walrs_fieldfilter::filter::TryFilterOp::<String>::ToBool },
           &src,
           field_name_str,
         ));
       }
       FilterAttr::ToInt => {
         steps.push(emit_try_filter_step(
-          quote! { walrs_fieldfilter::__private::walrs_filter::TryFilterOp::<String>::ToInt },
+          quote! { walrs_fieldfilter::filter::TryFilterOp::<String>::ToInt },
           &src,
           field_name_str,
         ));
       }
       FilterAttr::ToFloat => {
         steps.push(emit_try_filter_step(
-          quote! { walrs_fieldfilter::__private::walrs_filter::TryFilterOp::<String>::ToFloat },
+          quote! { walrs_fieldfilter::filter::TryFilterOp::<String>::ToFloat },
           &src,
           field_name_str,
         ));
       }
       FilterAttr::UrlDecode => {
         steps.push(emit_try_filter_step(
-          quote! { walrs_fieldfilter::__private::walrs_filter::TryFilterOp::<String>::UrlDecode },
+          quote! { walrs_fieldfilter::filter::TryFilterOp::<String>::UrlDecode },
           &src,
           field_name_str,
         ));
@@ -369,12 +369,12 @@ fn numeric_filter_token(
       let min_lit = numeric_lit_token(min);
       let max_lit = numeric_lit_token(max);
       quote! {
-        walrs_fieldfilter::__private::walrs_filter::FilterOp::<#ty_ident>::Clamp { min: #min_lit, max: #max_lit }.apply(#src)
+        walrs_fieldfilter::filter::FilterOp::<#ty_ident>::Clamp { min: #min_lit, max: #max_lit }.apply(#src)
       }
     }
     FilterAttr::Custom(path) => {
       quote! {
-        walrs_fieldfilter::__private::walrs_filter::FilterOp::<#ty_ident>::Custom(::std::sync::Arc::new(#path)).apply(#src)
+        walrs_fieldfilter::filter::FilterOp::<#ty_ident>::Custom(::std::sync::Arc::new(#path)).apply(#src)
       }
     }
     // Other string filters don't apply to numeric types

@@ -12,8 +12,10 @@ Initial crates.io release. The notes below describe changes that landed on
 ### Release preparation
 
 - Minimum supported Rust version is 1.89.
-- `#[derive(Fieldset)]` output resolves `walrs_validation` and `walrs_filter`
-  through `walrs_fieldfilter`, so neither needs to be a direct dependency.
+- `walrs_validation` and `walrs_filter` are re-exported whole as
+  `walrs_fieldfilter::validation` and `walrs_fieldfilter::filter`, and
+  `ValidatorResult` is re-exported at the root. `#[derive(Fieldset)]` output
+  resolves through these, so neither crate needs to be a direct dependency.
 
 Removes the dynamic `FieldFilter` / `Value` path. See
 [`md/plans/2026-04-25-dynamic-path-removal.md`](https://github.com/elycruz/walrs/blob/main/md/plans/2026-04-25-dynamic-path-removal.md)

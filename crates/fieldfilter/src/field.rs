@@ -28,8 +28,8 @@ use walrs_validation::ValidateRefAsync;
 ///
 /// ```rust
 /// use walrs_fieldfilter::field::{Field, FieldBuilder};
-/// use walrs_filter::{FilterOp, TryFilterOp, FilterError};
-/// use walrs_validation::Rule;
+/// use walrs_fieldfilter::{FilterOp, TryFilterOp, FilterError};
+/// use walrs_fieldfilter::Rule;
 /// use std::sync::Arc;
 ///
 /// // Simple field with just a rule (no filters)

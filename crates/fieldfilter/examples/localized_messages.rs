@@ -6,7 +6,7 @@
 //! Run with: `cargo run --example localized_messages -p walrs_fieldfilter`
 
 use walrs_fieldfilter::field::FieldBuilder;
-use walrs_validation::{Rule, ValidateRef};
+use walrs_fieldfilter::validation::{Rule, ValidateRef};
 
 fn main() {
   println!("=== Localized Validation Messages Example ===\n");
