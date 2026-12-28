@@ -47,7 +47,8 @@ use parse::{parse_cross_validate_attrs, parse_field_info, parse_fieldset_struct_
 /// - `range(min = A, max = B)` — numeric range
 /// - `step = N` — numeric step/divisibility
 /// - `one_of = [a, b, c]` — value must be one of the listed values
-/// - `custom = "path::to::fn"` — custom validation function
+/// - `custom = "path::to::fn"` — custom validation function, `fn(&T) -> RuleResult`
+///   (`&str` for `String` / `Option<String>` fields)
 /// - `custom_async = "path::to::fn"` — async custom validation function (only invoked by `FieldsetAsync`)
 /// - `nested` — field implements Fieldset; delegate validation
 /// - `message = "..."` — custom error message

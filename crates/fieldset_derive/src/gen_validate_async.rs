@@ -443,7 +443,11 @@ fn attr_to_rule_token(attr: &ValidateAttr, rule_type: &TokenStream) -> TokenStre
     }
     ValidateAttr::Custom(path) => {
       quote! {
-        walrs_fieldfilter::validation::Rule::<#rule_type>::Custom(::std::sync::Arc::new(#path))
+        walrs_fieldfilter::validation::Rule::<#rule_type>::Custom(::std::sync::Arc::new(
+          // Calling through a closure lets `&String` deref-coerce, so the
+          // function may take `&str` (as `custom_async` does) or `&String`.
+          |value: &#rule_type| #path(value)
+        ))
       }
     }
     ValidateAttr::Message(_)

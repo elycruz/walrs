@@ -763,4 +763,71 @@ mod derive_tests {
     let err = form.filter().unwrap_err();
     assert!(err.get("n").is_some());
   }
+
+  // ---- Sync `custom` validators ----
+
+  // `&str` on String fields, matching `custom_async`.
+  fn validate_sku(value: &str) -> walrs_fieldfilter::RuleResult {
+    if value.len() == 8 && value.chars().all(|c| c.is_alphanumeric()) {
+      Ok(())
+    } else {
+      Err(Violation::new(ViolationType::CustomError, "bad sku"))
+    }
+  }
+
+  // `&String` keeps working.
+  fn not_reserved(value: &String) -> walrs_fieldfilter::RuleResult {
+    if value == "reserved" {
+      Err(Violation::new(ViolationType::CustomError, "reserved"))
+    } else {
+      Ok(())
+    }
+  }
+
+  fn is_even(value: &i32) -> walrs_fieldfilter::RuleResult {
+    if value % 2 == 0 {
+      Ok(())
+    } else {
+      Err(Violation::new(ViolationType::CustomError, "odd"))
+    }
+  }
+
+  #[derive(Debug, DeriveFieldset)]
+  struct CustomForm {
+    #[validate(required, custom = "validate_sku")]
+    sku: String,
+    #[validate(custom = "not_reserved")]
+    name: String,
+    #[validate(custom = "validate_sku")]
+    alt_sku: Option<String>,
+    #[validate(custom = "is_even", message = "must be even")]
+    count: i32,
+  }
+
+  #[test]
+  fn test_custom_validators_pass() {
+    let form = CustomForm {
+      sku: "ABCD1234".into(),
+      name: "bob".into(),
+      alt_sku: None,
+      count: 2,
+    };
+    assert!(form.validate().is_ok());
+  }
+
+  #[test]
+  fn test_custom_validators_fail() {
+    let form = CustomForm {
+      sku: "nope".into(),
+      name: "reserved".into(),
+      alt_sku: Some("short".into()),
+      count: 3,
+    };
+    let err = form.validate().unwrap_err();
+    assert_eq!(err.get("sku").unwrap().0[0].message(), "bad sku");
+    assert_eq!(err.get("name").unwrap().0[0].message(), "reserved");
+    assert_eq!(err.get("alt_sku").unwrap().0[0].message(), "bad sku");
+    // `message = "..."` still overrides the custom validator's message.
+    assert_eq!(err.get("count").unwrap().0[0].message(), "must be even");
+  }
 }

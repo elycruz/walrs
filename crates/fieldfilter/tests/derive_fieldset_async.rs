@@ -207,3 +207,34 @@ async fn custom_async_on_optional_runs_when_some() {
   let err = r.validate_async().await.unwrap_err();
   assert!(err.get("handle").is_some());
 }
+
+// --- Sync `custom` taking `&str` inside an async-derived struct ---
+
+fn no_spaces(value: &str) -> ValidatorResult {
+  if value.contains(' ') {
+    Err(Violation::new(ViolationType::CustomError, "no spaces"))
+  } else {
+    Ok(())
+  }
+}
+
+#[derive(Debug, DeriveFieldset)]
+#[fieldset(async)]
+struct SyncCustomInAsync {
+  #[validate(custom = "no_spaces")]
+  handle: String,
+}
+
+#[tokio::test]
+async fn sync_custom_str_validator_runs_in_async_path() {
+  let ok = SyncCustomInAsync {
+    handle: "bob".into(),
+  };
+  assert!(ok.validate_async().await.is_ok());
+
+  let bad = SyncCustomInAsync {
+    handle: "b ob".into(),
+  };
+  let err = bad.validate_async().await.unwrap_err();
+  assert_eq!(err.get("handle").unwrap().0[0].message(), "no spaces");
+}
