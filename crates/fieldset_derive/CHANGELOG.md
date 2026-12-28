@@ -11,7 +11,7 @@ Initial crates.io release. The notes below describe changes that landed on
 
 ### Release preparation
 
-- Minimum supported Rust version is 1.101.
+- Minimum supported Rust version is 1.89.
 - Generated code resolves `walrs_validation` and `walrs_filter` through
   `walrs_fieldfilter`, so neither needs to be a direct dependency.
 - `#[fieldset(async)]` no longer wraps the generated `FieldsetAsync` impl in

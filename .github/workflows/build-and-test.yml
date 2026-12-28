@@ -33,7 +33,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        toolchain: [ stable, "1.101" ]
+        toolchain: [ stable, "1.89" ]
     env:
       CRATES: -p walrs_validation -p walrs_filter -p walrs_fieldset_derive -p walrs_fieldfilter
       FEATURES: walrs_validation/async,walrs_validation/chrono,walrs_validation/jiff,walrs_fieldfilter/derive,walrs_fieldfilter/async

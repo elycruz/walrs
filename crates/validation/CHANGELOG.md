@@ -11,7 +11,7 @@ Initial crates.io release. The notes below describe changes that landed on
 
 ### Release preparation
 
-- Minimum supported Rust version is 1.101.
+- Minimum supported Rust version is 1.89.
 - Dropped the unused `thiserror` dependency.
 
 Removes the dynamic `Value` path. See

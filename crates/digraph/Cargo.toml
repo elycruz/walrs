@@ -2,7 +2,7 @@
 name = "walrs_digraph"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.101"
+rust-version = "1.89"
 license = "Elastic-2.0"
 
 [dependencies]
