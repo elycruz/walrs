@@ -19,21 +19,9 @@ use parse::{parse_cross_validate_attrs, parse_field_info, parse_fieldset_struct_
 /// ## Struct-level
 ///
 /// - `#[fieldset(break_on_failure)]` — stop validation after the first field with violations
-/// - `#[fieldset(async)]` — also emit a `FieldsetAsync` impl, gated by
-///   `#[cfg(feature = "async")]` **as evaluated in the consuming crate**.
-///   Enabling `walrs_fieldfilter`'s `async` feature alone is **not** enough —
-///   the crate that contains the `#[derive(Fieldset)]` struct must itself
-///   declare and enable an `async` feature so the generated `cfg` gate is
-///   active at compile time. A typical setup looks like:
-///
-///   ```toml
-///   # In the consuming crate's Cargo.toml
-///   [features]
-///   async = ["walrs_fieldfilter/async"]
-///   ```
-///
-///   Without this, the generated `impl FieldsetAsync` is silently elided
-///   even though the dependency tree has async support enabled.
+/// - `#[fieldset(async)]` — also emit a `FieldsetAsync` impl. Requires
+///   `walrs_fieldfilter`'s `async` feature; without it the generated impl
+///   fails to compile because `FieldsetAsync` does not exist.
 /// - `#[cross_validate(fn_name)]` — call `fn_name(&self) -> RuleResult` after per-field validation
 /// - `#[cross_validate(fields_equal(a, b))]` — both fields must be equal
 /// - `#[cross_validate(required_if(field, condition_field = <literal>))]`
@@ -77,6 +65,18 @@ use parse::{parse_cross_validate_attrs, parse_field_info, parse_fieldset_struct_
 /// - `truncate(max_length = N)` — truncate to length
 /// - `replace(from = "x", to = "y")` — string replacement
 /// - `clamp(min = A, max = B)` — clamp numeric value
+/// - `digits` — keep only ASCII digits
+/// - `alnum` / `alnum(whitespace)` — keep only alphanumerics (optionally whitespace)
+/// - `alpha` / `alpha(whitespace)` — keep only alphabetic chars (optionally whitespace)
+/// - `strip_newlines` — remove `\r` and `\n`
+/// - `normalize_whitespace` — collapse whitespace runs and trim
+/// - `allow_chars = "..."` — keep only characters in the set
+/// - `deny_chars = "..."` — remove characters in the set
+/// - `url_encode` — percent-encode reserved characters
+/// - `to_bool` — parse to canonical `"true"`/`"false"` (fallible)
+/// - `to_int` — parse as `i64` and canonicalize (fallible)
+/// - `to_float` — parse as `f64` and canonicalize (fallible)
+/// - `url_decode` — percent-decode (fallible)
 /// - `custom = "path::to::fn"` — custom filter function
 /// - `try_custom = "path::to::fn"` — fallible custom filter
 /// - `nested` — field implements Fieldset; delegate filtering
@@ -140,14 +140,12 @@ fn derive_fieldset_impl(input: DeriveInput) -> syn::Result<proc_macro2::TokenStr
       struct_attrs.break_on_failure,
     )?;
     quote! {
-      #[cfg(feature = "async")]
-      #[cfg_attr(docsrs, doc(cfg(feature = "async")))]
       impl #impl_generics walrs_fieldfilter::FieldsetAsync for #struct_name #ty_generics #where_clause {
         #validate_async_fn
 
         fn filter_async(
           self,
-        ) -> impl ::core::future::Future<Output = ::core::result::Result<Self, walrs_validation::FieldsetViolations>> + Send {
+        ) -> impl ::core::future::Future<Output = ::core::result::Result<Self, walrs_fieldfilter::validation::FieldsetViolations>> + Send {
           async move { <Self as walrs_fieldfilter::Fieldset>::filter(self) }
         }
       }

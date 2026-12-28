@@ -4,7 +4,7 @@ Filter/transformation structs for input filtering.
 
 This crate provides reusable filter implementations that can transform input values. Filters are typically used in form processing pipelines to sanitize, normalize, or transform user input before, or after, validation.
 
-It is the underlying filter layer consumed by [`walrs_fieldfilter`](../fieldfilter/README.md) (via the `validation` feature, enabled by default), which ties filtering and validation together at the field/struct level.
+It is the underlying filter layer consumed by [`walrs_fieldfilter`](https://github.com/elycruz/walrs/blob/main/crates/fieldfilter/README.md) (via the `validation` feature, enabled by default), which ties filtering and validation together at the field/struct level.
 
 ## Public API surface
 
@@ -284,7 +284,7 @@ Add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-walrs_filter = { path = "../filter" }  # or from crates.io when published
+walrs_filter = "0.1"
 ```
 
 ## Example
@@ -313,6 +313,8 @@ fn main () {
 | `validation` | yes | Pulls in `walrs_validation` and exposes `FilterError` → `Violation`/`Violations` conversions for integration with the validation error pipeline. |
 | `fn_traits` | no | Implements nightly `Fn`/`FnMut`/`FnOnce` on `StripTagsFilter` and `XmlEntitiesFilter`, allowing them to be called as closures. **Requires a nightly compiler.** |
 | `nightly` | no | Catch-all umbrella for nightly-only features; currently re-enables `fn_traits` (the underlying gate). **Requires a nightly compiler.** |
+
+Because of these two features, `--all-features` only builds on nightly.
 
 Disable defaults to drop the `walrs_validation` dependency and use just the core
 filter types:

@@ -17,7 +17,7 @@ use std::future::Future;
 ///
 /// ```rust
 /// use walrs_fieldfilter::Fieldset;
-/// use walrs_validation::FieldsetViolations;
+/// use walrs_fieldfilter::FieldsetViolations;
 ///
 /// struct LoginForm {
 ///     email: String,
@@ -228,8 +228,8 @@ mod tests {
   // 2. Test BREAK_ON_FAILURE const override
   #[test]
   fn test_break_on_failure_const() {
-    assert!(StrictForm::BREAK_ON_FAILURE);
-    assert!(!ContactForm::BREAK_ON_FAILURE);
+    const { assert!(StrictForm::BREAK_ON_FAILURE) };
+    const { assert!(!ContactForm::BREAK_ON_FAILURE) };
   }
 
   #[test]
@@ -313,12 +313,12 @@ mod tests {
     }
 
     impl FieldsetAsync for AsyncForm {
-      fn validate_async(&self) -> impl Future<Output = Result<(), FieldsetViolations>> + Send {
-        async { self.validate() }
+      async fn validate_async(&self) -> Result<(), FieldsetViolations> {
+        self.validate()
       }
 
-      fn filter_async(self) -> impl Future<Output = Result<Self, FieldsetViolations>> + Send {
-        async { self.filter() }
+      async fn filter_async(self) -> Result<Self, FieldsetViolations> {
+        self.filter()
       }
     }
 

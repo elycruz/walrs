@@ -2,6 +2,7 @@
 name = "walrs_navigation"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.89"
 description = "A navigation component for managing trees of pointers to web pages"
 license = "Elastic-2.0"
 

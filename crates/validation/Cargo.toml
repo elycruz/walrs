@@ -3,16 +3,15 @@ name = "walrs_validation"
 version = "0.1.0"
 authors = ["Ely De La Cruz <elycruz@elycruz.com>"]
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.89"
 description = "Composable validation rules for input validation"
 license = "Elastic-2.0"
 repository = "https://github.com/elycruz/walrs"
-homepage = "https://github.com/elycruz/walrs"
 documentation = "https://docs.rs/walrs_validation"
 readme = "README.md"
 keywords = ["validation", "forms", "rules", "input", "composable"]
 categories = ["web-programming", "data-structures"]
-include = ["src/**/*", "Cargo.toml", "README.md", "../../LICENSE", "tests/**/*", "examples/**/*", "benches/**/*"]
+include = ["src/**/*", "examples/**/*", "tests/**/*", "benches/**/*", "README.md", "CHANGELOG.md", "LICENSE", "Cargo.toml"]
 
 [package.metadata.docs.rs]
 all-features = true
@@ -32,7 +31,6 @@ jiff = { version = "0.2", optional = true }
 regex = "1.3.1"
 serde = { version = "1.0.103", features = ["derive"] }
 serde_json = { version = "1.0.82", optional = true }
-thiserror = "1.0"
 url = "2"
 
 [dev-dependencies]

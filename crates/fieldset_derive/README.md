@@ -19,7 +19,7 @@ This crate is not used directly. Enable the `derive` feature in `walrs_fieldfilt
 
 ```toml
 [dependencies]
-walrs_fieldfilter = { path = "../fieldfilter", features = ["derive"] }
+walrs_fieldfilter = { version = "0.1", features = ["derive"] }
 ```
 
 ## Usage
@@ -113,7 +113,7 @@ Use `#[cross_validate(fn_name)]` for validating relationships between fields:
 
 ```rust
 use walrs_fieldfilter::{DeriveFieldset, Fieldset, RuleResult};
-use walrs_validation::{Violation, ViolationType};
+use walrs_fieldfilter::{Violation, ViolationType};
 
 #[derive(Debug, DeriveFieldset)]
 #[cross_validate(check_passwords_match)]
@@ -184,7 +184,7 @@ Add `#[fieldset(async)]` to also emit a `FieldsetAsync` impl. Use
 
 ```rust
 use walrs_fieldfilter::{DeriveFieldset, FieldsetAsync};
-use walrs_validation::{ValidatorResult, Violation, ViolationType};
+use walrs_fieldfilter::{ValidatorResult, Violation, ViolationType};
 
 async fn check_unique_username(name: &str) -> ValidatorResult {
     // Pretend this is a database lookup.
@@ -210,19 +210,16 @@ struct Registration {
 }
 ```
 
-The generated `impl FieldsetAsync` is gated by `#[cfg(feature = "async")]`
-**as evaluated in the consuming crate** — enabling
-`walrs_fieldfilter`'s `async` feature alone is not enough. The crate that
-contains the `#[derive(Fieldset)]` struct must itself declare and enable an
-`async` feature so the gate is active at compile time:
+`#[fieldset(async)]` requires `walrs_fieldfilter`'s `async` feature:
 
 ```toml
-# In the consuming crate's Cargo.toml
-[features]
-async = ["walrs_fieldfilter/async"]
+[dependencies]
+walrs_fieldfilter = { version = "0.1", features = ["derive", "async"] }
 ```
 
-See `crates/fieldfilter/examples/derive_async.rs` for a runnable example.
+Without it the generated `impl FieldsetAsync` fails to compile.
+
+See [`derive_async.rs`](https://github.com/elycruz/walrs/blob/main/crates/fieldfilter/examples/derive_async.rs) for a runnable example.
 
 ### Break on First Failure
 
@@ -288,7 +285,7 @@ Provide a custom validation function:
 
 ```rust
 use walrs_fieldfilter::{DeriveFieldset, Fieldset, RuleResult};
-use walrs_validation::{Violation, ViolationType};
+use walrs_fieldfilter::{Violation, ViolationType};
 
 #[derive(Debug, DeriveFieldset)]
 struct Product {
@@ -395,8 +392,8 @@ impl EmojiExt for char {
 ## Struct-Level Attributes
 
 - `#[fieldset(break_on_failure)]` — Stop validation after the first field with violations
-- `#[fieldset(async)]` — Also emit a `FieldsetAsync` impl, gated by
-  `#[cfg(feature = "async")]` in the consuming crate (see Async Validation above)
+- `#[fieldset(async)]` — Also emit a `FieldsetAsync` impl; requires
+  `walrs_fieldfilter`'s `async` feature (see Async Validation above)
 - `#[cross_validate(fn_path)]` — Free-form cross-field validation function
 - `#[cross_validate(fields_equal(a, b))]` — Two fields must be equal
 - `#[cross_validate(required_if(field, condition_field = <lit>))]` — Conditional presence

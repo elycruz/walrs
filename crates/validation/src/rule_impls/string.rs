@@ -1090,7 +1090,7 @@ mod tests {
     let result = rule.validate_str_all("ab");
     assert!(result.is_err());
     let violations = result.unwrap_err();
-    assert!(violations.len() >= 1); // At least TooShort
+    assert!(!violations.is_empty()); // At least TooShort
   }
 
   // ========================================================================

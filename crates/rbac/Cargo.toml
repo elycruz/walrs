@@ -2,6 +2,7 @@
 name = "walrs_rbac"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.89"
 description = "Role-Based Access Control (RBAC) permissions management"
 license = "Elastic-2.0"
 

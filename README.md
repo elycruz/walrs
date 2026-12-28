@@ -7,7 +7,7 @@ use it for production. Early feedback and bug reports are welcome via the
 [issue tracker](https://github.com/elycruz/walrs/issues).
 
 - **Repository**: https://github.com/elycruz/walrs
-- **Minimum supported Rust version**: 1.85 (edition 2024)
+- **Minimum supported Rust version**: 1.89 (edition 2024)
 - **License**: [Elastic License 2.0](./LICENSE)
 
 ## Usage

@@ -5,9 +5,9 @@
 //!
 //! Run with: `cargo run --example json_serialization`
 
+use walrs_fieldfilter::FilterOp;
+use walrs_fieldfilter::Rule;
 use walrs_fieldfilter::field::{Field, FieldBuilder};
-use walrs_filter::FilterOp;
-use walrs_validation::Rule;
 
 fn main() {
   println!("=== JSON Serialization Examples ===\n");

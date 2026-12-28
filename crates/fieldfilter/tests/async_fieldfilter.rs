@@ -1,8 +1,8 @@
 #![cfg(feature = "async")]
 
 use std::sync::Arc;
+use walrs_fieldfilter::Rule;
 use walrs_fieldfilter::{FieldBuilder, Violation, ViolationType};
-use walrs_validation::Rule;
 
 // ---------------------------------------------------------------------------
 // Field<String> async tests
@@ -62,7 +62,7 @@ async fn string_field_sanitize_async() {
   }));
   let field = FieldBuilder::<String>::default()
     .rule(Rule::Required.and(rule))
-    .filters(vec![walrs_filter::FilterOp::Trim])
+    .filters(vec![walrs_fieldfilter::FilterOp::Trim])
     .build()
     .unwrap();
 

@@ -5,9 +5,9 @@
 //!
 //! Run with: `cargo run --example field_basics`
 
+use walrs_fieldfilter::FilterOp;
+use walrs_fieldfilter::Rule;
 use walrs_fieldfilter::field::FieldBuilder;
-use walrs_filter::FilterOp;
-use walrs_validation::Rule;
 
 fn main() {
   println!("=== Field<T> Basic Examples ===\n");

@@ -32,9 +32,9 @@ pub fn gen_validate_async(
   Ok(quote! {
     fn validate_async(
       &self,
-    ) -> impl ::core::future::Future<Output = ::core::result::Result<(), walrs_validation::FieldsetViolations>> + Send {
+    ) -> impl ::core::future::Future<Output = ::core::result::Result<(), walrs_fieldfilter::validation::FieldsetViolations>> + Send {
       async move {
-        let mut violations = walrs_validation::FieldsetViolations::new();
+        let mut violations = walrs_fieldfilter::validation::FieldsetViolations::new();
         #(#field_checks)*
         #(#cross_checks)*
         violations.into()
@@ -89,7 +89,7 @@ fn gen_sync_rule_block(field: &FieldInfo, break_check: &TokenStream) -> TokenStr
         {
           let rule = #rule_expr;
           if let ::core::result::Result::Err(violation) =
-            walrs_validation::ValidateRefAsync::validate_ref_async(&rule, self.#field_name.as_str()).await
+            walrs_fieldfilter::validation::ValidateRefAsync::validate_ref_async(&rule, self.#field_name.as_str()).await
           {
             violations.add(#field_name_str, violation);
             #break_check
@@ -102,7 +102,7 @@ fn gen_sync_rule_block(field: &FieldInfo, break_check: &TokenStream) -> TokenStr
         {
           let rule = #rule_expr;
           if let ::core::result::Result::Err(violation) =
-            walrs_validation::ValidateRefAsync::validate_ref_async(&rule, &self.#field_name).await
+            walrs_fieldfilter::validation::ValidateRefAsync::validate_ref_async(&rule, &self.#field_name).await
           {
             violations.add(#field_name_str, violation);
             #break_check
@@ -122,14 +122,14 @@ fn gen_sync_rule_block(field: &FieldInfo, break_check: &TokenStream) -> TokenStr
             match self.#field_name.as_ref() {
               ::core::option::Option::Some(inner) => {
                 if let ::core::result::Result::Err(violation) =
-                  walrs_validation::ValidateRefAsync::validate_ref_async(&rule, inner.as_str()).await
+                  walrs_fieldfilter::validation::ValidateRefAsync::validate_ref_async(&rule, inner.as_str()).await
                 {
                   violations.add(#field_name_str, violation);
                   #break_check
                 }
               }
               ::core::option::Option::None => {
-                violations.add(#field_name_str, walrs_validation::Violation::value_missing());
+                violations.add(#field_name_str, walrs_fieldfilter::validation::Violation::value_missing());
                 #break_check
               }
             }
@@ -141,7 +141,7 @@ fn gen_sync_rule_block(field: &FieldInfo, break_check: &TokenStream) -> TokenStr
             let rule = #rule_expr;
             if let ::core::option::Option::Some(inner) = self.#field_name.as_ref() {
               if let ::core::result::Result::Err(violation) =
-                walrs_validation::ValidateRefAsync::validate_ref_async(&rule, inner.as_str()).await
+                walrs_fieldfilter::validation::ValidateRefAsync::validate_ref_async(&rule, inner.as_str()).await
               {
                 violations.add(#field_name_str, violation);
                 #break_check
@@ -163,14 +163,14 @@ fn gen_sync_rule_block(field: &FieldInfo, break_check: &TokenStream) -> TokenStr
             match self.#field_name.as_ref() {
               ::core::option::Option::Some(inner) => {
                 if let ::core::result::Result::Err(violation) =
-                  walrs_validation::ValidateRefAsync::validate_ref_async(&rule, inner).await
+                  walrs_fieldfilter::validation::ValidateRefAsync::validate_ref_async(&rule, inner).await
                 {
                   violations.add(#field_name_str, violation);
                   #break_check
                 }
               }
               ::core::option::Option::None => {
-                violations.add(#field_name_str, walrs_validation::Violation::value_missing());
+                violations.add(#field_name_str, walrs_fieldfilter::validation::Violation::value_missing());
                 #break_check
               }
             }
@@ -182,7 +182,7 @@ fn gen_sync_rule_block(field: &FieldInfo, break_check: &TokenStream) -> TokenStr
             let rule = #rule_expr;
             if let ::core::option::Option::Some(inner) = self.#field_name.as_ref() {
               if let ::core::result::Result::Err(violation) =
-                walrs_validation::ValidateRefAsync::validate_ref_async(&rule, inner).await
+                walrs_fieldfilter::validation::ValidateRefAsync::validate_ref_async(&rule, inner).await
               {
                 violations.add(#field_name_str, violation);
                 #break_check
@@ -197,7 +197,7 @@ fn gen_sync_rule_block(field: &FieldInfo, break_check: &TokenStream) -> TokenStr
         {
           let rule = #rule_expr;
           if let ::core::result::Result::Err(violation) =
-            walrs_validation::ValidateRefAsync::validate_ref_async(&rule, &self.#field_name).await
+            walrs_fieldfilter::validation::ValidateRefAsync::validate_ref_async(&rule, &self.#field_name).await
           {
             violations.add(#field_name_str, violation);
             #break_check
@@ -298,7 +298,7 @@ fn gen_nested_validate_async(field: &FieldInfo, break_check: &TokenStream) -> To
               }
             }
             ::core::option::Option::None => {
-              violations.add(#field_name_str, walrs_validation::Violation::value_missing());
+              violations.add(#field_name_str, walrs_fieldfilter::validation::Violation::value_missing());
               #break_check
             }
           }
@@ -371,7 +371,7 @@ fn build_rules(field: &FieldInfo) -> Option<TokenStream> {
     individual_rules.into_iter().next().unwrap()
   } else {
     quote! {
-      walrs_validation::Rule::<#rule_type>::All(::std::vec![#(#individual_rules),*])
+      walrs_fieldfilter::validation::Rule::<#rule_type>::All(::std::vec![#(#individual_rules),*])
     }
   };
 
@@ -385,63 +385,65 @@ fn build_rules(field: &FieldInfo) -> Option<TokenStream> {
 
 fn attr_to_rule_token(attr: &ValidateAttr, rule_type: &TokenStream) -> TokenStream {
   match attr {
-    ValidateAttr::Required => quote! { walrs_validation::Rule::<#rule_type>::Required },
+    ValidateAttr::Required => {
+      quote! { walrs_fieldfilter::validation::Rule::<#rule_type>::Required }
+    }
     ValidateAttr::MinLength(n) => {
-      quote! { walrs_validation::Rule::<#rule_type>::MinLength(#n) }
+      quote! { walrs_fieldfilter::validation::Rule::<#rule_type>::MinLength(#n) }
     }
     ValidateAttr::MaxLength(n) => {
-      quote! { walrs_validation::Rule::<#rule_type>::MaxLength(#n) }
+      quote! { walrs_fieldfilter::validation::Rule::<#rule_type>::MaxLength(#n) }
     }
     ValidateAttr::ExactLength(n) => {
-      quote! { walrs_validation::Rule::<#rule_type>::ExactLength(#n) }
+      quote! { walrs_fieldfilter::validation::Rule::<#rule_type>::ExactLength(#n) }
     }
     ValidateAttr::Email => {
-      quote! { walrs_validation::Rule::<#rule_type>::Email(::core::default::Default::default()) }
+      quote! { walrs_fieldfilter::validation::Rule::<#rule_type>::Email(::core::default::Default::default()) }
     }
     ValidateAttr::Url => {
-      quote! { walrs_validation::Rule::<#rule_type>::Url(::core::default::Default::default()) }
+      quote! { walrs_fieldfilter::validation::Rule::<#rule_type>::Url(::core::default::Default::default()) }
     }
     ValidateAttr::Uri => {
-      quote! { walrs_validation::Rule::<#rule_type>::Uri(::core::default::Default::default()) }
+      quote! { walrs_fieldfilter::validation::Rule::<#rule_type>::Uri(::core::default::Default::default()) }
     }
     ValidateAttr::Ip => {
-      quote! { walrs_validation::Rule::<#rule_type>::Ip(::core::default::Default::default()) }
+      quote! { walrs_fieldfilter::validation::Rule::<#rule_type>::Ip(::core::default::Default::default()) }
     }
     ValidateAttr::Hostname => {
-      quote! { walrs_validation::Rule::<#rule_type>::Hostname(::core::default::Default::default()) }
+      quote! { walrs_fieldfilter::validation::Rule::<#rule_type>::Hostname(::core::default::Default::default()) }
     }
     ValidateAttr::Pattern(pat) => {
       quote! {
-        walrs_validation::Rule::<#rule_type>::Pattern(
-          walrs_validation::CompiledPattern::try_from(#pat)
+        walrs_fieldfilter::validation::Rule::<#rule_type>::Pattern(
+          walrs_fieldfilter::validation::CompiledPattern::try_from(#pat)
             .expect("regex validated at macro expansion time")
         )
       }
     }
     ValidateAttr::Min(n) => {
       let lit = numeric_lit_token(n);
-      quote! { walrs_validation::Rule::<#rule_type>::Min(#lit) }
+      quote! { walrs_fieldfilter::validation::Rule::<#rule_type>::Min(#lit) }
     }
     ValidateAttr::Max(n) => {
       let lit = numeric_lit_token(n);
-      quote! { walrs_validation::Rule::<#rule_type>::Max(#lit) }
+      quote! { walrs_fieldfilter::validation::Rule::<#rule_type>::Max(#lit) }
     }
     ValidateAttr::Range { min, max } => {
       let min_lit = numeric_lit_token(min);
       let max_lit = numeric_lit_token(max);
-      quote! { walrs_validation::Rule::<#rule_type>::Range { min: #min_lit, max: #max_lit } }
+      quote! { walrs_fieldfilter::validation::Rule::<#rule_type>::Range { min: #min_lit, max: #max_lit } }
     }
     ValidateAttr::Step(n) => {
       let lit = numeric_lit_token(n);
-      quote! { walrs_validation::Rule::<#rule_type>::Step(#lit) }
+      quote! { walrs_fieldfilter::validation::Rule::<#rule_type>::Step(#lit) }
     }
     ValidateAttr::OneOf(items) => {
       let item_tokens: Vec<TokenStream> = items.iter().map(one_of_item_token).collect();
-      quote! { walrs_validation::Rule::<#rule_type>::OneOf(::std::vec![#(#item_tokens),*]) }
+      quote! { walrs_fieldfilter::validation::Rule::<#rule_type>::OneOf(::std::vec![#(#item_tokens),*]) }
     }
     ValidateAttr::Custom(path) => {
       quote! {
-        walrs_validation::Rule::<#rule_type>::Custom(::std::sync::Arc::new(#path))
+        walrs_fieldfilter::validation::Rule::<#rule_type>::Custom(::std::sync::Arc::new(#path))
       }
     }
     ValidateAttr::Message(_)

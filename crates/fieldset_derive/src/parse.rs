@@ -1114,7 +1114,10 @@ mod tests {
       struct S { country: String, addr: Option<String> }
     })
     .expect("trailing comma after literal should be accepted");
-    assert!(matches!(attrs.rules[0], CrossValidateRule::RequiredIf { .. }));
+    assert!(matches!(
+      attrs.rules[0],
+      CrossValidateRule::RequiredIf { .. }
+    ));
   }
 
   #[test]

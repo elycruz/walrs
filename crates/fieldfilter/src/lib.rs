@@ -15,8 +15,8 @@
 //!
 //! ```rust
 //! use walrs_fieldfilter::{Field, FieldBuilder, TryFilterOp, FilterError};
-//! use walrs_filter::FilterOp;
-//! use walrs_validation::Rule;
+//! use walrs_fieldfilter::FilterOp;
+//! use walrs_fieldfilter::Rule;
 //! use std::sync::Arc;
 //!
 //! // Create a field with filters and rule (use Rule::All for multiple rules)
@@ -55,7 +55,7 @@
 //!
 //! When fields are known at compile time, define a struct and either implement
 //! [`Fieldset`] manually or use `#[derive(Fieldset)]` (behind the `derive`
-//! feature, re-exported as [`DeriveFieldset`]). You get statically-checked
+//! feature, re-exported as `DeriveFieldset`). You get statically-checked
 //! fields, native Rust types, and per-field `sanitize()` semantics.
 
 #[macro_use]
@@ -71,8 +71,8 @@ pub use indexmap::IndexMap;
 
 // Re-export types from walrs_validation
 pub use walrs_validation::{
-  Attributes, FieldsetViolations, IsEmpty, Message, MessageContext, MessageParams, Violation,
-  ViolationMessage, ViolationType, Violations,
+  Attributes, FieldsetViolations, IsEmpty, Message, MessageContext, MessageParams, ValidatorResult,
+  Violation, ViolationMessage, ViolationType, Violations,
 };
 
 #[cfg(feature = "async")]
@@ -90,3 +90,10 @@ pub use walrs_fieldset_derive::Fieldset as DeriveFieldset;
 pub use fieldset::FieldsetAsync;
 
 pub use rule::{Condition, Rule, RuleResult};
+
+/// The full `walrs_filter` crate, so it need not be a direct dependency.
+/// `#[derive(Fieldset)]` output resolves filter types through this path.
+pub use walrs_filter as filter;
+/// The full `walrs_validation` crate, so it need not be a direct dependency.
+/// `#[derive(Fieldset)]` output resolves validation types through this path.
+pub use walrs_validation as validation;

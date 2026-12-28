@@ -24,8 +24,8 @@ pub fn gen_validate(
     .collect::<syn::Result<Vec<_>>>()?;
 
   Ok(quote! {
-    fn validate(&self) -> ::core::result::Result<(), walrs_validation::FieldsetViolations> {
-      let mut violations = walrs_validation::FieldsetViolations::new();
+    fn validate(&self) -> ::core::result::Result<(), walrs_fieldfilter::validation::FieldsetViolations> {
+      let mut violations = walrs_fieldfilter::validation::FieldsetViolations::new();
       #(#field_checks)*
       #(#cross_checks)*
       violations.into()
@@ -116,8 +116,8 @@ pub(crate) fn gen_cross_validate(
       let b_str = field_b.to_string();
       Ok(quote! {
         if self.#field_a != self.#field_b {
-          violations.add_form_violation(walrs_validation::Violation::new(
-            walrs_validation::ViolationType::NotEqual,
+          violations.add_form_violation(walrs_fieldfilter::validation::Violation::new(
+            walrs_fieldfilter::validation::ViolationType::NotEqual,
             ::std::format!("FieldsEqual: {} and {} must be equal", #a_str, #b_str),
           ));
         }
@@ -136,8 +136,8 @@ pub(crate) fn gen_cross_validate(
       let c_str = condition_field.to_string();
       Ok(quote! {
         if (#cond_check) && !(#has_value) {
-          violations.add_form_violation(walrs_validation::Violation::new(
-            walrs_validation::ViolationType::ValueMissing,
+          violations.add_form_violation(walrs_fieldfilter::validation::Violation::new(
+            walrs_fieldfilter::validation::ViolationType::ValueMissing,
             ::std::format!(
               "RequiredIf: {} is required when condition is met on {}",
               #f_str, #c_str
@@ -159,8 +159,8 @@ pub(crate) fn gen_cross_validate(
       let c_str = condition_field.to_string();
       Ok(quote! {
         if !(#cond_check) && !(#has_value) {
-          violations.add_form_violation(walrs_validation::Violation::new(
-            walrs_validation::ViolationType::ValueMissing,
+          violations.add_form_violation(walrs_fieldfilter::validation::Violation::new(
+            walrs_fieldfilter::validation::ViolationType::ValueMissing,
             ::std::format!(
               "RequiredUnless: {} is required unless condition is met on {}",
               #f_str, #c_str
@@ -181,8 +181,8 @@ pub(crate) fn gen_cross_validate(
         .join(", ");
       Ok(quote! {
         if !((#(#checks)||*)) {
-          violations.add_form_violation(walrs_validation::Violation::new(
-            walrs_validation::ViolationType::ValueMissing,
+          violations.add_form_violation(walrs_fieldfilter::validation::Violation::new(
+            walrs_fieldfilter::validation::ViolationType::ValueMissing,
             ::std::format!("OneOfRequired: At least one of {} is required", #names_csv),
           ));
         }
@@ -202,8 +202,8 @@ pub(crate) fn gen_cross_validate(
         {
           let __filled: usize = 0 #(+ if #checks { 1 } else { 0 })*;
           if __filled > 1 {
-            violations.add_form_violation(walrs_validation::Violation::new(
-              walrs_validation::ViolationType::CustomError,
+            violations.add_form_violation(walrs_fieldfilter::validation::Violation::new(
+              walrs_fieldfilter::validation::ViolationType::CustomError,
               ::std::format!("MutuallyExclusive: Only one of {} can have a value", #names_csv),
             ));
           }
@@ -225,8 +225,8 @@ pub(crate) fn gen_cross_validate(
           let t_str = trigger.to_string();
           Ok(quote! {
             if !(#has) {
-              violations.add_form_violation(walrs_validation::Violation::new(
-                walrs_validation::ViolationType::ValueMissing,
+              violations.add_form_violation(walrs_fieldfilter::validation::Violation::new(
+                walrs_fieldfilter::validation::ViolationType::ValueMissing,
                 ::std::format!(
                   "DependentRequired: {} is required when {} is provided",
                   #n_str, #t_str
@@ -280,7 +280,7 @@ fn gen_field_validate(field: &FieldInfo, struct_break: bool) -> TokenStream {
         {
           let rule = #rule_expr;
           if let ::core::result::Result::Err(violation) =
-            walrs_validation::ValidateRef::validate_ref(&rule, self.#field_name.as_str())
+            walrs_fieldfilter::validation::ValidateRef::validate_ref(&rule, self.#field_name.as_str())
           {
             violations.add(#field_name_str, violation);
             #break_check
@@ -293,7 +293,7 @@ fn gen_field_validate(field: &FieldInfo, struct_break: bool) -> TokenStream {
         {
           let rule = #rule_expr;
           if let ::core::result::Result::Err(violation) =
-            walrs_validation::ValidateRef::validate_ref(&rule, &self.#field_name)
+            walrs_fieldfilter::validation::ValidateRef::validate_ref(&rule, &self.#field_name)
           {
             violations.add(#field_name_str, violation);
             #break_check
@@ -313,14 +313,14 @@ fn gen_field_validate(field: &FieldInfo, struct_break: bool) -> TokenStream {
             match self.#field_name.as_ref() {
               ::core::option::Option::Some(inner) => {
                 if let ::core::result::Result::Err(violation) =
-                  walrs_validation::ValidateRef::validate_ref(&rule, inner.as_str())
+                  walrs_fieldfilter::validation::ValidateRef::validate_ref(&rule, inner.as_str())
                 {
                   violations.add(#field_name_str, violation);
                   #break_check
                 }
               }
               ::core::option::Option::None => {
-                violations.add(#field_name_str, walrs_validation::Violation::value_missing());
+                violations.add(#field_name_str, walrs_fieldfilter::validation::Violation::value_missing());
                 #break_check
               }
             }
@@ -332,7 +332,7 @@ fn gen_field_validate(field: &FieldInfo, struct_break: bool) -> TokenStream {
             let rule = #rule_expr;
             if let ::core::option::Option::Some(inner) = self.#field_name.as_ref() {
               if let ::core::result::Result::Err(violation) =
-                walrs_validation::ValidateRef::validate_ref(&rule, inner.as_str())
+                walrs_fieldfilter::validation::ValidateRef::validate_ref(&rule, inner.as_str())
               {
                 violations.add(#field_name_str, violation);
                 #break_check
@@ -354,14 +354,14 @@ fn gen_field_validate(field: &FieldInfo, struct_break: bool) -> TokenStream {
             match self.#field_name.as_ref() {
               ::core::option::Option::Some(inner) => {
                 if let ::core::result::Result::Err(violation) =
-                  walrs_validation::ValidateRef::validate_ref(&rule, inner)
+                  walrs_fieldfilter::validation::ValidateRef::validate_ref(&rule, inner)
                 {
                   violations.add(#field_name_str, violation);
                   #break_check
                 }
               }
               ::core::option::Option::None => {
-                violations.add(#field_name_str, walrs_validation::Violation::value_missing());
+                violations.add(#field_name_str, walrs_fieldfilter::validation::Violation::value_missing());
                 #break_check
               }
             }
@@ -373,7 +373,7 @@ fn gen_field_validate(field: &FieldInfo, struct_break: bool) -> TokenStream {
             let rule = #rule_expr;
             if let ::core::option::Option::Some(inner) = self.#field_name.as_ref() {
               if let ::core::result::Result::Err(violation) =
-                walrs_validation::ValidateRef::validate_ref(&rule, inner)
+                walrs_fieldfilter::validation::ValidateRef::validate_ref(&rule, inner)
               {
                 violations.add(#field_name_str, violation);
                 #break_check
@@ -389,7 +389,7 @@ fn gen_field_validate(field: &FieldInfo, struct_break: bool) -> TokenStream {
         {
           let rule = #rule_expr;
           if let ::core::result::Result::Err(violation) =
-            walrs_validation::ValidateRef::validate_ref(&rule, &self.#field_name)
+            walrs_fieldfilter::validation::ValidateRef::validate_ref(&rule, &self.#field_name)
           {
             violations.add(#field_name_str, violation);
             #break_check
@@ -422,7 +422,7 @@ fn gen_nested_validate(field: &FieldInfo, break_check: &TokenStream) -> TokenStr
               }
             }
             ::core::option::Option::None => {
-              violations.add(#field_name_str, walrs_validation::Violation::value_missing());
+              violations.add(#field_name_str, walrs_fieldfilter::validation::Violation::value_missing());
               #break_check
             }
           }
@@ -494,7 +494,7 @@ fn build_rules(field: &FieldInfo) -> Option<TokenStream> {
     individual_rules.into_iter().next().unwrap()
   } else {
     quote! {
-      walrs_validation::Rule::<#rule_type>::All(::std::vec![#(#individual_rules),*])
+      walrs_fieldfilter::validation::Rule::<#rule_type>::All(::std::vec![#(#individual_rules),*])
     }
   };
 
@@ -506,64 +506,66 @@ fn build_rules(field: &FieldInfo) -> Option<TokenStream> {
 
 fn attr_to_rule_token(attr: &ValidateAttr, rule_type: &TokenStream) -> TokenStream {
   match attr {
-    ValidateAttr::Required => quote! { walrs_validation::Rule::<#rule_type>::Required },
+    ValidateAttr::Required => {
+      quote! { walrs_fieldfilter::validation::Rule::<#rule_type>::Required }
+    }
     ValidateAttr::MinLength(n) => {
-      quote! { walrs_validation::Rule::<#rule_type>::MinLength(#n) }
+      quote! { walrs_fieldfilter::validation::Rule::<#rule_type>::MinLength(#n) }
     }
     ValidateAttr::MaxLength(n) => {
-      quote! { walrs_validation::Rule::<#rule_type>::MaxLength(#n) }
+      quote! { walrs_fieldfilter::validation::Rule::<#rule_type>::MaxLength(#n) }
     }
     ValidateAttr::ExactLength(n) => {
-      quote! { walrs_validation::Rule::<#rule_type>::ExactLength(#n) }
+      quote! { walrs_fieldfilter::validation::Rule::<#rule_type>::ExactLength(#n) }
     }
     ValidateAttr::Email => {
-      quote! { walrs_validation::Rule::<#rule_type>::Email(::core::default::Default::default()) }
+      quote! { walrs_fieldfilter::validation::Rule::<#rule_type>::Email(::core::default::Default::default()) }
     }
     ValidateAttr::Url => {
-      quote! { walrs_validation::Rule::<#rule_type>::Url(::core::default::Default::default()) }
+      quote! { walrs_fieldfilter::validation::Rule::<#rule_type>::Url(::core::default::Default::default()) }
     }
     ValidateAttr::Uri => {
-      quote! { walrs_validation::Rule::<#rule_type>::Uri(::core::default::Default::default()) }
+      quote! { walrs_fieldfilter::validation::Rule::<#rule_type>::Uri(::core::default::Default::default()) }
     }
     ValidateAttr::Ip => {
-      quote! { walrs_validation::Rule::<#rule_type>::Ip(::core::default::Default::default()) }
+      quote! { walrs_fieldfilter::validation::Rule::<#rule_type>::Ip(::core::default::Default::default()) }
     }
     ValidateAttr::Hostname => {
-      quote! { walrs_validation::Rule::<#rule_type>::Hostname(::core::default::Default::default()) }
+      quote! { walrs_fieldfilter::validation::Rule::<#rule_type>::Hostname(::core::default::Default::default()) }
     }
     ValidateAttr::Pattern(pat) => {
       // Pattern is validated at macro expansion time in parse.rs
       quote! {
-        walrs_validation::Rule::<#rule_type>::Pattern(
-          walrs_validation::CompiledPattern::try_from(#pat)
+        walrs_fieldfilter::validation::Rule::<#rule_type>::Pattern(
+          walrs_fieldfilter::validation::CompiledPattern::try_from(#pat)
             .expect("regex validated at macro expansion time")
         )
       }
     }
     ValidateAttr::Min(n) => {
       let lit = numeric_lit_token(n);
-      quote! { walrs_validation::Rule::<#rule_type>::Min(#lit) }
+      quote! { walrs_fieldfilter::validation::Rule::<#rule_type>::Min(#lit) }
     }
     ValidateAttr::Max(n) => {
       let lit = numeric_lit_token(n);
-      quote! { walrs_validation::Rule::<#rule_type>::Max(#lit) }
+      quote! { walrs_fieldfilter::validation::Rule::<#rule_type>::Max(#lit) }
     }
     ValidateAttr::Range { min, max } => {
       let min_lit = numeric_lit_token(min);
       let max_lit = numeric_lit_token(max);
-      quote! { walrs_validation::Rule::<#rule_type>::Range { min: #min_lit, max: #max_lit } }
+      quote! { walrs_fieldfilter::validation::Rule::<#rule_type>::Range { min: #min_lit, max: #max_lit } }
     }
     ValidateAttr::Step(n) => {
       let lit = numeric_lit_token(n);
-      quote! { walrs_validation::Rule::<#rule_type>::Step(#lit) }
+      quote! { walrs_fieldfilter::validation::Rule::<#rule_type>::Step(#lit) }
     }
     ValidateAttr::OneOf(items) => {
       let item_tokens: Vec<TokenStream> = items.iter().map(one_of_item_token).collect();
-      quote! { walrs_validation::Rule::<#rule_type>::OneOf(::std::vec![#(#item_tokens),*]) }
+      quote! { walrs_fieldfilter::validation::Rule::<#rule_type>::OneOf(::std::vec![#(#item_tokens),*]) }
     }
     ValidateAttr::Custom(path) => {
       quote! {
-        walrs_validation::Rule::<#rule_type>::Custom(::std::sync::Arc::new(#path))
+        walrs_fieldfilter::validation::Rule::<#rule_type>::Custom(::std::sync::Arc::new(#path))
       }
     }
     // Message/MessageFn/Locale and CustomAsync are handled separately (or in async codegen)
