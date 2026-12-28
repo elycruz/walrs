@@ -11,7 +11,7 @@ Initial crates.io release. The notes below describe changes that landed on
 
 ### Release preparation
 
-- Minimum supported Rust version is 1.88.
+- Minimum supported Rust version is 1.101.
 - `TryFilterOp<T>::try_apply` for numeric `T` now returns a `FilterError`
   for the string-only variants (`ToBool`, `ToInt`, `ToFloat`, `UrlDecode`)
   instead of panicking.
