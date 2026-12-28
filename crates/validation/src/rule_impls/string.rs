@@ -4,6 +4,7 @@ use crate::options::{
 };
 use crate::rule::{Rule, RuleResult};
 use crate::traits::{Validate, ValidateRef};
+use std::borrow::Cow;
 
 // ============================================================================
 // URI / IP Validation Helpers
@@ -381,17 +382,48 @@ fn validate_date_range_str_dispatch(_value: &str, _opts: &DateRangeOptions) -> R
   ))
 }
 
+/// A string value under validation that remembers whether the caller already
+/// holds a `String`.
+///
+/// Custom functions and message providers on `Rule<String>` take `&String`.
+/// Carrying the caller's `&String` through lets them run without copying.
+#[derive(Clone, Copy)]
+pub(crate) enum StrArg<'a> {
+  Str(&'a str),
+  String(&'a String),
+}
+
+impl<'a> StrArg<'a> {
+  pub(crate) fn as_str(self) -> &'a str {
+    match self {
+      StrArg::Str(s) => s,
+      StrArg::String(s) => s.as_str(),
+    }
+  }
+
+  /// Borrows the caller's `String` when there is one; otherwise copies the `&str`.
+  // `Cow<String>` on purpose: custom functions take `&String`, not `&str`.
+  #[allow(clippy::owned_cow)]
+  pub(crate) fn to_string_ref(self) -> Cow<'a, String> {
+    match self {
+      StrArg::Str(s) => Cow::Owned(s.to_string()),
+      StrArg::String(s) => Cow::Borrowed(s),
+    }
+  }
+}
+
 impl Rule<String> {
   /// Validates a string value against this rule.
   pub(crate) fn validate_str(&self, value: &str) -> RuleResult {
-    self.validate_str_inner(value, None)
+    self.validate_str_inner(StrArg::Str(value), None)
   }
 
   /// Internal validation with inherited locale from an outer `WithMessage`.
   ///
   /// The `inherited_locale` is passed down through the rule tree so that
   /// inner `WithMessage` nodes can use it when their own locale is `None`.
-  fn validate_str_inner(&self, value: &str, inherited_locale: Option<&str>) -> RuleResult {
+  fn validate_str_inner(&self, arg: StrArg<'_>, inherited_locale: Option<&str>) -> RuleResult {
+    let value = arg.as_str();
     match self {
       Rule::Required => {
         if value.trim().is_empty() {
@@ -454,7 +486,7 @@ impl Rule<String> {
       }
       Rule::All(rules) => {
         for rule in rules {
-          rule.validate_str_inner(value, inherited_locale)?;
+          rule.validate_str_inner(arg, inherited_locale)?;
         }
         Ok(())
       }
@@ -464,14 +496,14 @@ impl Rule<String> {
         }
         let mut last_err = None;
         for rule in rules {
-          match rule.validate_str_inner(value, inherited_locale) {
+          match rule.validate_str_inner(arg, inherited_locale) {
             Ok(()) => return Ok(()),
             Err(e) => last_err = Some(e),
           }
         }
         Err(last_err.unwrap())
       }
-      Rule::Not(inner) => match inner.validate_str_inner(value, inherited_locale) {
+      Rule::Not(inner) => match inner.validate_str_inner(arg, inherited_locale) {
         Ok(()) => Err(Violation::negation_failed()),
         Err(_) => Ok(()),
       },
@@ -480,17 +512,17 @@ impl Rule<String> {
         then_rule,
         else_rule,
       } => {
-        let should_apply = condition.evaluate_str(value);
+        let should_apply = condition.evaluate_str_arg(arg);
         if should_apply {
-          then_rule.validate_str_inner(value, inherited_locale)
+          then_rule.validate_str_inner(arg, inherited_locale)
         } else {
           match else_rule {
-            Some(rule) => rule.validate_str_inner(value, inherited_locale),
+            Some(rule) => rule.validate_str_inner(arg, inherited_locale),
             None => Ok(()),
           }
         }
       }
-      Rule::Custom(f) => f(&value.to_string()),
+      Rule::Custom(f) => f(&arg.to_string_ref()),
       #[cfg(feature = "async")]
       Rule::CustomAsync(_) => Ok(()),
       Rule::Ref(name) => Err(Violation::unresolved_ref(name)),
@@ -501,10 +533,11 @@ impl Rule<String> {
       } => {
         let eff = locale.as_deref().or(inherited_locale);
         match message {
-          Some(msg) => {
-            msg.wrap_result(rule.validate_str_inner(value, eff), &value.to_string(), eff)
-          }
-          None => rule.validate_str_inner(value, eff),
+          Some(msg) => match rule.validate_str_inner(arg, eff) {
+            Ok(()) => Ok(()),
+            err => msg.wrap_result(err, &arg.to_string_ref(), eff),
+          },
+          None => rule.validate_str_inner(arg, eff),
         }
       }
       // Numeric rules don't apply to strings - pass through
@@ -517,7 +550,7 @@ impl Rule<String> {
   /// Returns `Ok(())` if validation passes, or `Err(Violations)` with all failures.
   pub(crate) fn validate_str_all(&self, value: &str) -> Result<(), crate::Violations> {
     let mut violations = crate::Violations::default();
-    self.collect_violations_str(value, None, &mut violations);
+    self.collect_violations_str(StrArg::Str(value), None, &mut violations);
     if violations.is_empty() {
       Ok(())
     } else {
@@ -551,14 +584,14 @@ impl Rule<String> {
   /// Helper to collect all violations recursively.
   fn collect_violations_str(
     &self,
-    value: &str,
+    arg: StrArg<'_>,
     inherited_locale: Option<&str>,
     violations: &mut crate::Violations,
   ) {
     match self {
       Rule::All(rules) => {
         for rule in rules {
-          rule.collect_violations_str(value, inherited_locale, violations);
+          rule.collect_violations_str(arg, inherited_locale, violations);
         }
       }
       Rule::Any(rules) => {
@@ -567,7 +600,7 @@ impl Rule<String> {
         let mut any_passed = false;
         for rule in rules {
           let mut rule_violations = crate::Violations::default();
-          rule.collect_violations_str(value, inherited_locale, &mut rule_violations);
+          rule.collect_violations_str(arg, inherited_locale, &mut rule_violations);
           if rule_violations.is_empty() {
             any_passed = true;
             break;
@@ -583,11 +616,11 @@ impl Rule<String> {
         then_rule,
         else_rule,
       } => {
-        let should_apply = condition.evaluate_str(value);
+        let should_apply = condition.evaluate_str_arg(arg);
         if should_apply {
-          then_rule.collect_violations_str(value, inherited_locale, violations);
+          then_rule.collect_violations_str(arg, inherited_locale, violations);
         } else if let Some(rule) = else_rule {
-          rule.collect_violations_str(value, inherited_locale, violations);
+          rule.collect_violations_str(arg, inherited_locale, violations);
         }
       }
       Rule::WithMessage {
@@ -599,14 +632,16 @@ impl Rule<String> {
         match message {
           Some(msg) => {
             let mut inner_violations = crate::Violations::default();
-            rule.collect_violations_str(value, eff, &mut inner_violations);
-            msg.wrap_violations(inner_violations, &value.to_string(), eff, violations);
+            rule.collect_violations_str(arg, eff, &mut inner_violations);
+            if !inner_violations.is_empty() {
+              msg.wrap_violations(inner_violations, &arg.to_string_ref(), eff, violations);
+            }
           }
-          None => rule.collect_violations_str(value, eff, violations),
+          None => rule.collect_violations_str(arg, eff, violations),
         }
       }
       _ => {
-        if let Err(v) = self.validate_str_inner(value, inherited_locale) {
+        if let Err(v) = self.validate_str_inner(arg, inherited_locale) {
           violations.push(v);
         }
       }
@@ -620,12 +655,20 @@ impl ValidateRef<str> for Rule<String> {
   }
 }
 
+/// Validates an owned `String` by reference. Unlike the `&str` entry point,
+/// custom functions and message providers receive `value` itself, with no copy.
+impl ValidateRef<String> for Rule<String> {
+  fn validate_ref(&self, value: &String) -> crate::ValidatorResult {
+    self.validate_str_inner(StrArg::String(value), None)
+  }
+}
+
 impl Validate<Option<String>> for Rule<String> {
   fn validate(&self, value: Option<String>) -> crate::ValidatorResult {
     match value {
       None if self.requires_value() => Err(Violation::value_missing()),
       None => Ok(()),
-      Some(ref v) => self.validate_ref(v.as_str()),
+      Some(ref v) => ValidateRef::<String>::validate_ref(self, v),
     }
   }
 }
@@ -635,7 +678,7 @@ impl ValidateRef<Option<String>> for Rule<String> {
     match value {
       None if self.requires_value() => Err(Violation::value_missing()),
       None => Ok(()),
-      Some(v) => ValidateRef::<str>::validate_ref(self, v.as_str()),
+      Some(v) => ValidateRef::<String>::validate_ref(self, v),
     }
   }
 }
@@ -650,25 +693,25 @@ impl Rule<String> {
   ///
   /// Runs all rules: sync rules execute inline, `CustomAsync` rules are awaited.
   pub(crate) async fn validate_str_async(&self, value: &str) -> RuleResult {
-    self.validate_str_async_inner(value, None).await
+    self
+      .validate_str_async_inner(StrArg::Str(value), None)
+      .await
   }
 
   /// Internal async validation with inherited locale.
   /// Handles both sync and async rules in a single traversal.
   fn validate_str_async_inner<'a>(
     &'a self,
-    value: &'a str,
+    arg: StrArg<'a>,
     inherited_locale: Option<&'a str>,
   ) -> std::pin::Pin<Box<dyn std::future::Future<Output = RuleResult> + Send + 'a>> {
     Box::pin(async move {
       match self {
-        Rule::CustomAsync(f) => f(&value.to_string()).await,
+        Rule::CustomAsync(f) => f(&arg.to_string_ref()).await,
 
         Rule::All(rules) => {
           for rule in rules {
-            rule
-              .validate_str_async_inner(value, inherited_locale)
-              .await?;
+            rule.validate_str_async_inner(arg, inherited_locale).await?;
           }
           Ok(())
         }
@@ -678,34 +721,29 @@ impl Rule<String> {
           }
           let mut last_err = None;
           for rule in rules {
-            match rule.validate_str_async_inner(value, inherited_locale).await {
+            match rule.validate_str_async_inner(arg, inherited_locale).await {
               Ok(()) => return Ok(()),
               Err(e) => last_err = Some(e),
             }
           }
           Err(last_err.unwrap())
         }
-        Rule::Not(inner) => {
-          match inner
-            .validate_str_async_inner(value, inherited_locale)
-            .await
-          {
-            Ok(()) => Err(Violation::negation_failed()),
-            Err(_) => Ok(()),
-          }
-        }
+        Rule::Not(inner) => match inner.validate_str_async_inner(arg, inherited_locale).await {
+          Ok(()) => Err(Violation::negation_failed()),
+          Err(_) => Ok(()),
+        },
         Rule::When {
           condition,
           then_rule,
           else_rule,
         } => {
-          if condition.evaluate_str(value) {
+          if condition.evaluate_str_arg(arg) {
             then_rule
-              .validate_str_async_inner(value, inherited_locale)
+              .validate_str_async_inner(arg, inherited_locale)
               .await
           } else {
             match else_rule {
-              Some(rule) => rule.validate_str_async_inner(value, inherited_locale).await,
+              Some(rule) => rule.validate_str_async_inner(arg, inherited_locale).await,
               None => Ok(()),
             }
           }
@@ -717,17 +755,16 @@ impl Rule<String> {
         } => {
           let eff = locale.as_deref().or(inherited_locale);
           match message {
-            Some(msg) => msg.wrap_result(
-              rule.validate_str_async_inner(value, eff).await,
-              &value.to_string(),
-              eff,
-            ),
-            None => rule.validate_str_async_inner(value, eff).await,
+            Some(msg) => match rule.validate_str_async_inner(arg, eff).await {
+              Ok(()) => Ok(()),
+              err => msg.wrap_result(err, &arg.to_string_ref(), eff),
+            },
+            None => rule.validate_str_async_inner(arg, eff).await,
           }
         }
 
         // All sync rules — delegate to sync validation
-        other => other.validate_str_inner(value, inherited_locale),
+        other => other.validate_str_inner(arg, inherited_locale),
       }
     })
   }
@@ -740,13 +777,24 @@ impl crate::ValidateRefAsync<str> for Rule<String> {
   }
 }
 
+/// Async counterpart of `ValidateRef<String>`: custom functions and message
+/// providers receive `value` itself, with no copy.
+#[cfg(feature = "async")]
+impl crate::ValidateRefAsync<String> for Rule<String> {
+  async fn validate_ref_async(&self, value: &String) -> crate::ValidatorResult {
+    self
+      .validate_str_async_inner(StrArg::String(value), None)
+      .await
+  }
+}
+
 #[cfg(feature = "async")]
 impl crate::ValidateAsync<Option<String>> for Rule<String> {
   async fn validate_async(&self, value: Option<String>) -> crate::ValidatorResult {
     match value {
       None if self.requires_value() => Err(Violation::value_missing()),
       None => Ok(()),
-      Some(ref v) => self.validate_str_async(v.as_str()).await,
+      Some(ref v) => self.validate_str_async_inner(StrArg::String(v), None).await,
     }
   }
 }
@@ -757,7 +805,7 @@ impl crate::ValidateRefAsync<Option<String>> for Rule<String> {
     match value {
       None if self.requires_value() => Err(Violation::value_missing()),
       None => Ok(()),
-      Some(v) => self.validate_str_async(v.as_str()).await,
+      Some(v) => self.validate_str_async_inner(StrArg::String(v), None).await,
     }
   }
 }
@@ -1782,5 +1830,89 @@ mod tests {
   fn test_empty_any_passes() {
     let rule = Rule::<String>::Any(vec![]);
     assert!(rule.validate_ref("anything").is_ok());
+  }
+
+  // ---- #315: `&String` callers reach custom functions without a copy ----
+
+  /// Returns a slot plus a recorder that stores the address of the `&String` it is given.
+  fn addr_recorder() -> (
+    std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    impl Fn(&String) + Send + Sync + Clone + 'static,
+  ) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let slot = std::sync::Arc::new(AtomicUsize::new(0));
+    let s = slot.clone();
+    (slot, move |v: &String| {
+      s.store(v as *const String as usize, Ordering::SeqCst)
+    })
+  }
+
+  fn addr_of(v: &String) -> usize {
+    v as *const String as usize
+  }
+
+  #[test]
+  fn validate_ref_string_passes_callers_string_to_custom() {
+    use std::sync::atomic::Ordering;
+    let (seen, record) = addr_recorder();
+    let rule =
+      Rule::<String>::MinLength(1).and(Rule::custom(std::sync::Arc::new(move |v: &String| {
+        record(v);
+        Ok(())
+      })));
+    let value = String::from("hello");
+    assert!(ValidateRef::<String>::validate_ref(&rule, &value).is_ok());
+    assert_eq!(seen.load(Ordering::SeqCst), addr_of(&value));
+
+    // Option<String> entry points borrow the inner String too.
+    let opt = Some(String::from("hello"));
+    assert!(rule.validate_ref(&opt).is_ok());
+    assert_eq!(seen.load(Ordering::SeqCst), addr_of(opt.as_ref().unwrap()));
+  }
+
+  #[test]
+  fn validate_ref_string_passes_callers_string_to_condition_and_message() {
+    use std::sync::atomic::Ordering;
+    let (cond_seen, cond_record) = addr_recorder();
+    let (msg_seen, msg_record) = addr_recorder();
+    let rule = Rule::<String>::MinLength(10)
+      .when(Condition::Custom(std::sync::Arc::new(move |v: &String| {
+        cond_record(v);
+        true
+      })))
+      .with_message_provider(
+        move |ctx| {
+          msg_record(ctx.value);
+          format!("bad: {}", ctx.value)
+        },
+        None,
+      );
+    let value = String::from("short");
+    let err = ValidateRef::<String>::validate_ref(&rule, &value).unwrap_err();
+    assert_eq!(err.message(), "bad: short");
+    assert_eq!(cond_seen.load(Ordering::SeqCst), addr_of(&value));
+    assert_eq!(msg_seen.load(Ordering::SeqCst), addr_of(&value));
+  }
+
+  #[test]
+  fn validate_ref_str_still_reaches_custom_condition_and_message() {
+    let rule = Rule::<String>::custom(std::sync::Arc::new(|v: &String| {
+      if v == "ok" {
+        Ok(())
+      } else {
+        Err(Violation::new(crate::ViolationType::CustomError, "nope"))
+      }
+    }))
+    .when(Condition::Custom(std::sync::Arc::new(|v: &String| {
+      !v.is_empty()
+    })))
+    .with_message_provider(|ctx| format!("bad: {}", ctx.value), None);
+
+    assert!(rule.validate_ref("ok").is_ok());
+    assert!(rule.validate_ref("").is_ok());
+    assert_eq!(rule.validate_ref("x").unwrap_err().message(), "bad: x");
+    // Collect-all path wraps only when there is something to wrap.
+    assert!(rule.validate_str_all("ok").is_ok());
+    assert_eq!(rule.validate_str_all("x").unwrap_err().len(), 1);
   }
 }

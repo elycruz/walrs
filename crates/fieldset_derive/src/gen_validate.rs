@@ -280,7 +280,7 @@ fn gen_field_validate(field: &FieldInfo, struct_break: bool) -> TokenStream {
         {
           let rule = #rule_expr;
           if let ::core::result::Result::Err(violation) =
-            walrs_fieldfilter::validation::ValidateRef::validate_ref(&rule, self.#field_name.as_str())
+            walrs_fieldfilter::validation::ValidateRef::validate_ref(&rule, &self.#field_name)
           {
             violations.add(#field_name_str, violation);
             #break_check
@@ -313,7 +313,7 @@ fn gen_field_validate(field: &FieldInfo, struct_break: bool) -> TokenStream {
             match self.#field_name.as_ref() {
               ::core::option::Option::Some(inner) => {
                 if let ::core::result::Result::Err(violation) =
-                  walrs_fieldfilter::validation::ValidateRef::validate_ref(&rule, inner.as_str())
+                  walrs_fieldfilter::validation::ValidateRef::validate_ref(&rule, inner)
                 {
                   violations.add(#field_name_str, violation);
                   #break_check
@@ -332,7 +332,7 @@ fn gen_field_validate(field: &FieldInfo, struct_break: bool) -> TokenStream {
             let rule = #rule_expr;
             if let ::core::option::Option::Some(inner) = self.#field_name.as_ref() {
               if let ::core::result::Result::Err(violation) =
-                walrs_fieldfilter::validation::ValidateRef::validate_ref(&rule, inner.as_str())
+                walrs_fieldfilter::validation::ValidateRef::validate_ref(&rule, inner)
               {
                 violations.add(#field_name_str, violation);
                 #break_check

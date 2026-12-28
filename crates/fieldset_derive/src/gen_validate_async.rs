@@ -89,7 +89,7 @@ fn gen_sync_rule_block(field: &FieldInfo, break_check: &TokenStream) -> TokenStr
         {
           let rule = #rule_expr;
           if let ::core::result::Result::Err(violation) =
-            walrs_fieldfilter::validation::ValidateRefAsync::validate_ref_async(&rule, self.#field_name.as_str()).await
+            walrs_fieldfilter::validation::ValidateRefAsync::validate_ref_async(&rule, &self.#field_name).await
           {
             violations.add(#field_name_str, violation);
             #break_check
@@ -122,7 +122,7 @@ fn gen_sync_rule_block(field: &FieldInfo, break_check: &TokenStream) -> TokenStr
             match self.#field_name.as_ref() {
               ::core::option::Option::Some(inner) => {
                 if let ::core::result::Result::Err(violation) =
-                  walrs_fieldfilter::validation::ValidateRefAsync::validate_ref_async(&rule, inner.as_str()).await
+                  walrs_fieldfilter::validation::ValidateRefAsync::validate_ref_async(&rule, inner).await
                 {
                   violations.add(#field_name_str, violation);
                   #break_check
@@ -141,7 +141,7 @@ fn gen_sync_rule_block(field: &FieldInfo, break_check: &TokenStream) -> TokenStr
             let rule = #rule_expr;
             if let ::core::option::Option::Some(inner) = self.#field_name.as_ref() {
               if let ::core::result::Result::Err(violation) =
-                walrs_fieldfilter::validation::ValidateRefAsync::validate_ref_async(&rule, inner.as_str()).await
+                walrs_fieldfilter::validation::ValidateRefAsync::validate_ref_async(&rule, inner).await
               {
                 violations.add(#field_name_str, violation);
                 #break_check
