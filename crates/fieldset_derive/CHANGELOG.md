@@ -11,6 +11,8 @@ Initial crates.io release. The notes below describe changes that landed on
 
 ### Release preparation
 
+- `#[validate(custom = "f")]` on `String` / `Option<String>` fields accepts
+  `fn(&str) -> RuleResult`, matching `custom_async`. `fn(&String)` still works.
 - Minimum supported Rust version is 1.89.
 - Generated code resolves `walrs_validation` and `walrs_filter` through
   `walrs_fieldfilter::validation` and `walrs_fieldfilter::filter`, so neither

@@ -281,7 +281,8 @@ struct Settings {
 
 ### Custom Validators
 
-Provide a custom validation function:
+Provide a custom validation function. It receives `&T` for the field type,
+or `&str` for `String` / `Option<String>` fields (the same as `custom_async`):
 
 ```rust
 use walrs_fieldfilter::{DeriveFieldset, Fieldset, RuleResult};
