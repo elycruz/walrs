@@ -14,6 +14,13 @@ Initial crates.io release. The notes below describe changes that landed on
 - Minimum supported Rust version is 1.89.
 - Dropped the unused `thiserror` dependency.
 
+### Added — [issue #326](https://github.com/elycruz/walrs/issues/326)
+
+- `ValidateRefAll<T>` and, under the `async` feature, `ValidateRefAllAsync<T>`:
+  fail-slow validation that returns every violation instead of stopping at the
+  first. Implemented for `Rule<str>`, the numeric rules, `Rule<bool>` and
+  `Rule<char>`.
+
 Removes the dynamic `Value` path. See
 [`md/plans/2026-04-25-dynamic-path-removal.md`](https://github.com/elycruz/walrs/blob/main/md/plans/2026-04-25-dynamic-path-removal.md)
 and [issue #267](https://github.com/elycruz/walrs/issues/267) for context.
