@@ -45,7 +45,7 @@ walrs_validation = { version = "0.1", default-features = false }
 
 Top-level re-exports from `walrs_validation` (see `src/lib.rs`):
 
-- **Rule core**: `Rule<T>`, `RuleResult`, `Condition<T>`, `CompiledPattern`
+- **Rule core**: `Rule<T>` (`Rule<str>` for strings), `RuleResult`, `Condition<T>`, `CompiledPattern`
 - **Traits**: `Validate<T>`, `ValidateRef<T>`, `ValidatorResult`, `ScalarValue`,
   `SteppableValue`, `IsEmpty`, `WithLength`, `ToAttributesList`
 - **Async traits** (feature `async`): `ValidateAsync<T>`, `ValidateRefAsync<T>`
@@ -96,7 +96,7 @@ Rules can be composed using methods on `Rule`:
 use walrs_validation::{Rule, Validate, ValidateRef};
 
 // Length validation
-let length_rule = Rule::<String>::MinLength(3).and(Rule::MaxLength(20));
+let length_rule = Rule::<str>::MinLength(3).and(Rule::MaxLength(20));
 
 assert!(length_rule.validate_ref("hello").is_ok());
 assert!(length_rule.validate_ref("hi").is_err());
@@ -108,9 +108,25 @@ assert!(range_rule.validate(50).is_ok());
 assert!(range_rule.validate(-1).is_err());
 ```
 
+## The `T` in `Rule<T>`
+
+`T` is the *borrowed* form of the value being validated, and operands are
+stored in its owned form (`T::Owned`, via `ToOwned`):
+
+| Value | Rule type | Stored operands | Custom functions receive |
+|---|---|---|---|
+| Strings | `Rule<str>` | `String` | `&str` |
+| `i32`, `f64`, `bool`, ... | `Rule<i32>`, ... | the type itself | `&i32`, ... |
+
+So `Rule::<str>::Equals("a".to_string())` stores a `String`, while
+`Rule::<str>::custom(Arc::new(|s: &str| ...))` and message providers borrow
+the caller's value without copying it. `Rule<str>` validates `&str`,
+`&String` and `Option<String>`.
+
 ## `Option<T>` Validation
 
-`Rule<T>` implements `Validate<Option<T>>` and `ValidateRef<Option<T>>`,
+`Rule<T>` implements `Validate<Option<T>>` and `ValidateRef<Option<T>>`
+(`Rule<str>` does so for `Option<String>`),
 allowing direct validation of optional values:
 
 - `None` with `Rule::Required` → `Err(Violation::value_missing())`
@@ -120,7 +136,7 @@ allowing direct validation of optional values:
 ```rust
 use walrs_validation::{Rule, Validate, ValidateRef};
 
-let rule = Rule::<String>::Required.and(Rule::MinLength(3));
+let rule = Rule::<str>::Required.and(Rule::MinLength(3));
 
 // None fails because the rule includes Required
 assert!(rule.validate(None::<String>).is_err());
@@ -170,7 +186,7 @@ walrs_validation = { version = "0.1", features = ["async"] }
 use walrs_validation::{Rule, ValidateAsync, ValidateRefAsync};
 
 // Rule::CustomAsync — async closure-based validation
-let rule = Rule::<String>::custom_async(std::sync::Arc::new(|value: &String| {
+let rule = Rule::<str>::custom_async(std::sync::Arc::new(|value: &str| {
     let value = value.clone();
     Box::pin(async move {
         // async I/O, DB lookup, etc.
@@ -196,7 +212,7 @@ Attach a custom message to any rule (or composed rule) using `.with_message()`:
 ```rust
 use walrs_validation::{Rule, ValidateRef};
 
-let rule = Rule::<String>::MinLength(8)
+let rule = Rule::<str>::MinLength(8)
     .with_message("Password must be at least 8 characters.");
 
 let err = rule.validate_ref("short").unwrap_err();
@@ -208,7 +224,7 @@ Use `.with_message_provider()` for dynamic messages based on the failing value:
 ```rust
 use walrs_validation::{Rule, ValidateRef};
 
-let rule = Rule::<String>::MinLength(5).with_message_provider(
+let rule = Rule::<str>::MinLength(5).with_message_provider(
     |ctx| {
         format!("\"{}\" is too short (minimum 5 characters).", ctx.value)
     },
@@ -228,7 +244,7 @@ use walrs_validation::{Message, Rule, ValidateRef};
 let msg = Message::from("Value is required.");
 
 // Dynamic provider — receives the failing value and locale
-let msg = Message::from_fn(|value: &String, _locale| {
+let msg = Message::from_fn(|value: &str, _locale| {
     format!("\"{}\" failed validation.", value)
 });
 ```
@@ -269,11 +285,11 @@ walrs_validation = { version = "0.1", features = ["jiff"] }
 use walrs_validation::{Rule, DateOptions, DateRangeOptions, DateFormat};
 
 // Validate ISO 8601 date strings
-let rule = Rule::<String>::Date(DateOptions::default());
+let rule = Rule::<str>::Date(DateOptions::default());
 assert!(rule.validate_ref("2026-02-23").is_ok());
 
 // Validate date range
-let rule = Rule::<String>::DateRange(DateRangeOptions {
+let rule = Rule::<str>::DateRange(DateRangeOptions {
     format: DateFormat::Iso8601,
     allow_time: false,
     min: Some("2020-01-01".into()),

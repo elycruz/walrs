@@ -10,7 +10,9 @@ Field-level validation and filtering for form processing.
 
 ### Field<T>
 
-Unified field configuration for validation and filtering:
+Unified field configuration for validation and filtering. A field owns `T`
+values while its rule validates the borrowed form given by `FieldValue::Ref`,
+so `Field<String>` holds a `Rule<str>` and custom rule functions take `&str`:
 
 ```rust
 use walrs_fieldfilter::{Field, FieldBuilder};
@@ -121,7 +123,7 @@ See `examples/derive_async.rs` for a runnable example, and `crates/fieldset_deri
 
 Top-level re-exports from `walrs_fieldfilter` (see `src/lib.rs`):
 
-- **Core**: `Field<T>`, `FieldBuilder`, `Fieldset`, `Rule`, `RuleResult`, `Condition`
+- **Core**: `Field<T>`, `FieldBuilder`, `FieldValue`, `Fieldset`, `Rule`, `RuleResult`, `Condition`
 - **Filtering** (re-exported from `walrs_filter`): `FilterOp`, `TryFilterOp`, `FilterError`
 - **Violations** (re-exported from `walrs_validation`): `Violation`, `Violations`, `FieldsetViolations`, `ViolationType`, `ViolationMessage`, `Message`, `MessageContext`, `MessageParams`, `Attributes`, `IsEmpty`, `ValidatorResult`
 - **Whole crates**: `walrs_fieldfilter::validation` (`walrs_validation`) and `walrs_fieldfilter::filter` (`walrs_filter`), so `walrs_fieldfilter` can be your only dependency

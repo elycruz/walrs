@@ -456,7 +456,7 @@ fn gen_nested_validate(field: &FieldInfo, break_check: &TokenStream) -> TokenStr
 /// Build the rule expression tokens for a field.
 fn build_rules(field: &FieldInfo) -> Option<TokenStream> {
   let rule_type = match &field.ty {
-    FieldType::String | FieldType::OptionString => quote! { String },
+    FieldType::String | FieldType::OptionString => quote! { str },
     FieldType::Numeric(id) | FieldType::OptionNumeric(id) => quote! { #id },
     FieldType::Bool | FieldType::OptionBool => quote! { bool },
     FieldType::Char | FieldType::OptionChar => quote! { char },
@@ -566,8 +566,7 @@ fn attr_to_rule_token(attr: &ValidateAttr, rule_type: &TokenStream) -> TokenStre
     ValidateAttr::Custom(path) => {
       quote! {
         walrs_fieldfilter::validation::Rule::<#rule_type>::Custom(::std::sync::Arc::new(
-          // Calling through a closure lets `&String` deref-coerce, so the
-          // function may take `&str` (as `custom_async` does) or `&String`.
+          // String fields use `Rule<str>`, so the function takes `&str`.
           |value: &#rule_type| #path(value)
         ))
       }

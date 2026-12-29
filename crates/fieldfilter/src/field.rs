@@ -13,12 +13,39 @@ use walrs_validation::{Rule, ValidateRef, Violation, Violations};
 #[cfg(feature = "async")]
 use walrs_validation::ValidateRefAsync;
 
+/// An owned field value type, paired with the borrowed form its rules validate.
+///
+/// `Field<T>` stores, filters and returns owned `T` values, while its
+/// [`Rule`] is written against the borrowed form (`Rule<str>` for
+/// `Field<String>`), so custom rule functions receive `&str`.
+pub trait FieldValue: Clone {
+  /// The borrowed form rules validate (`str` for `String`).
+  type Ref: ?Sized + ToOwned<Owned = Self>;
+}
+
+impl FieldValue for String {
+  type Ref = str;
+}
+
+/// Implements [`FieldValue`] for types that are their own borrowed form.
+macro_rules! impl_field_value_identity {
+  ($($t:ty),+ $(,)?) => {
+    $(impl FieldValue for $t {
+      type Ref = $t;
+    })+
+  };
+}
+
+impl_field_value_identity!(
+  i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize, f32, f64, bool, char,
+);
+
 /// Validation configuration for a single field.
 ///
 /// `Field<T>` provides a unified API for field validation and filtering,
 /// replacing the old `Input`/`RefInput` split. It supports:
 ///
-/// - Rule-based validation using the `Rule<T>` enum
+/// - Rule-based validation using the `Rule` enum (`Rule<str>` for `Field<String>`)
 /// - Filter-based transformation using the `FilterOp<T>` enum
 /// - Fallible filter-based transformation using the `TryFilterOp<T>` enum
 /// - Builder pattern via `FieldBuilder`
@@ -61,9 +88,10 @@ use walrs_validation::ValidateRefAsync;
 /// ```
 #[derive(Clone, Debug, Serialize, Deserialize, Builder)]
 #[builder(setter(into, strip_option), default)]
+#[serde(bound(serialize = "T: Serialize", deserialize = "T: Deserialize<'de>"))]
 pub struct Field<T>
 where
-  T: Clone,
+  T: FieldValue,
 {
   /// Optional field name for error reporting.
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -78,7 +106,7 @@ where
   /// Validation rule to apply. Use `Rule::All` for multiple rules.
   #[serde(skip_serializing_if = "Option::is_none")]
   #[builder(default = "None")]
-  pub rule: Option<Rule<T>>,
+  pub rule: Option<Rule<T::Ref>>,
 
   /// Filters to apply before validation. Use `FilterOp::Chain` for multiple filters.
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -98,7 +126,7 @@ where
   pub break_on_failure: bool,
 }
 
-impl<T: Clone> Default for Field<T> {
+impl<T: FieldValue> Default for Field<T> {
   fn default() -> Self {
     Self {
       name: None,
@@ -111,9 +139,9 @@ impl<T: Clone> Default for Field<T> {
   }
 }
 
-impl<T: Clone + PartialEq> PartialEq for Field<T>
+impl<T: FieldValue + PartialEq> PartialEq for Field<T>
 where
-  Rule<T>: PartialEq,
+  Rule<T::Ref>: PartialEq,
   FilterOp<T>: PartialEq,
   TryFilterOp<T>: PartialEq,
 {
@@ -127,7 +155,7 @@ where
   }
 }
 
-impl<T: Clone> Field<T> {
+impl<T: FieldValue> Field<T> {
   /// Bakes the stored locale into the rule so that subsequent
   /// `validate_ref` calls avoid cloning the rule.
   ///
@@ -151,18 +179,15 @@ impl<T: Clone> Field<T> {
 // ============================================================================
 
 /// Private trait for `Field<String>` method bodies.
-trait FieldOps: Clone + Sized {
-  /// The reference type for validation (`String` → `str`).
-  type ValueRef: ?Sized;
-
+trait FieldOps: FieldValue {
   /// Apply infallible filters starting from a reference, returning owned.
-  fn apply_filters_from_ref(filters: &[FilterOp<Self>], value: &Self::ValueRef) -> Self;
+  fn apply_filters_from_ref(filters: &[FilterOp<Self>], value: &Self::Ref) -> Self;
 
   /// Apply infallible filters to an owned value.
   fn apply_filters(filters: &[FilterOp<Self>], value: Self) -> Self;
 
   /// Clone/convert from reference to owned.
-  fn ref_to_owned(value: &Self::ValueRef) -> Self;
+  fn ref_to_owned(value: &Self::Ref) -> Self;
 
   /// Apply a single fallible filter to an owned value.
   fn try_apply_filter(
@@ -172,8 +197,6 @@ trait FieldOps: Clone + Sized {
 }
 
 impl FieldOps for String {
-  type ValueRef = str;
-
   fn apply_filters_from_ref(filters: &[FilterOp<Self>], value: &str) -> String {
     let mut result = value.to_string();
     for f in filters {
@@ -212,7 +235,7 @@ impl FieldOps for String {
 // Private generic helper functions
 // ============================================================================
 
-fn filter_ref_impl<T: FieldOps>(field: &Field<T>, value: &T::ValueRef) -> T {
+fn filter_ref_impl<T: FieldOps>(field: &Field<T>, value: &T::Ref) -> T {
   match &field.filters {
     Some(filters) => T::apply_filters_from_ref(filters, value),
     None => T::ref_to_owned(value),
@@ -226,10 +249,7 @@ fn filter_impl<T: FieldOps>(field: &Field<T>, value: T) -> T {
   }
 }
 
-fn try_filter_ref_impl<T: FieldOps>(
-  field: &Field<T>,
-  value: &T::ValueRef,
-) -> Result<T, Violations> {
+fn try_filter_ref_impl<T: FieldOps>(field: &Field<T>, value: &T::Ref) -> Result<T, Violations> {
   match &field.try_filters {
     Some(try_filters) => {
       let mut result = T::ref_to_owned(value);
@@ -263,7 +283,7 @@ fn try_filter_impl<T: FieldOps>(field: &Field<T>, value: T) -> Result<T, Violati
 
 fn validate_ref_impl<T: FieldOps, V: ?Sized>(field: &Field<T>, value: &V) -> Result<(), Violations>
 where
-  Rule<T>: ValidateRef<V>,
+  Rule<T::Ref>: ValidateRef<V>,
 {
   match &field.rule {
     Some(rule) => {
@@ -289,7 +309,7 @@ where
 
 fn sanitize_impl<T: FieldOps>(field: &Field<T>, value: T) -> Result<T, Violations>
 where
-  Rule<T>: ValidateRef<T>,
+  Rule<T::Ref>: ValidateRef<T>,
 {
   let filtered = filter_impl(field, value);
   let filtered = try_filter_impl(field, filtered)?;
@@ -303,7 +323,7 @@ async fn validate_ref_async_impl<T: FieldOps, V: ?Sized + Sync>(
   value: &V,
 ) -> Result<(), Violations>
 where
-  Rule<T>: ValidateRefAsync<V>,
+  Rule<T::Ref>: ValidateRefAsync<V>,
 {
   match &field.rule {
     Some(rule) => {
@@ -332,7 +352,7 @@ async fn sanitize_async_impl<T: FieldOps + Sync>(
   value: T,
 ) -> Result<T, Violations>
 where
-  Rule<T>: ValidateRefAsync<T>,
+  Rule<T::Ref>: ValidateRefAsync<T>,
 {
   let filtered = filter_impl(field, value);
   let filtered = try_filter_impl(field, filtered)?;

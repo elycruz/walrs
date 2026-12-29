@@ -7,7 +7,7 @@ use walrs_validation::{Rule, Validate, ValidateRef};
 
 fn bench_string_email(c: &mut Criterion) {
   use walrs_validation::options::EmailOptions;
-  let rule = Rule::<String>::Email(EmailOptions::default());
+  let rule = Rule::<str>::Email(EmailOptions::default());
   c.bench_function("email valid", |b| {
     b.iter(|| rule.validate_ref("user@example.com"))
   });
@@ -17,7 +17,7 @@ fn bench_string_email(c: &mut Criterion) {
 }
 
 fn bench_string_pattern(c: &mut Criterion) {
-  let rule = Rule::<String>::pattern(r"^[a-zA-Z0-9_\-]{3,30}$").unwrap();
+  let rule = Rule::<str>::pattern(r"^[a-zA-Z0-9_\-]{3,30}$").unwrap();
 
   c.bench_function("pattern rule", |b| {
     b.iter(|| rule.validate_ref("hello_world"))
@@ -25,7 +25,7 @@ fn bench_string_pattern(c: &mut Criterion) {
 }
 
 fn bench_string_length(c: &mut Criterion) {
-  let rule = Rule::<String>::MinLength(3).and(Rule::MaxLength(50));
+  let rule = Rule::<str>::MinLength(3).and(Rule::MaxLength(50));
   c.bench_function("string length check", |b| {
     b.iter(|| rule.validate_ref("hello world"))
   });
@@ -33,7 +33,7 @@ fn bench_string_length(c: &mut Criterion) {
 
 fn bench_string_url(c: &mut Criterion) {
   use walrs_validation::options::UrlOptions;
-  let rule = Rule::<String>::Url(UrlOptions::default());
+  let rule = Rule::<str>::Url(UrlOptions::default());
   c.bench_function("url valid", |b| {
     b.iter(|| rule.validate_ref("https://www.example.com/path?query=1"))
   });
@@ -41,7 +41,7 @@ fn bench_string_url(c: &mut Criterion) {
 
 fn bench_string_ip(c: &mut Criterion) {
   use walrs_validation::options::IpOptions;
-  let rule = Rule::<String>::Ip(IpOptions::default());
+  let rule = Rule::<str>::Ip(IpOptions::default());
   c.bench_function("ipv4 valid", |b| {
     b.iter(|| rule.validate_ref("192.168.1.1"))
   });
@@ -49,7 +49,7 @@ fn bench_string_ip(c: &mut Criterion) {
 
 fn bench_string_hostname(c: &mut Criterion) {
   use walrs_validation::options::HostnameOptions;
-  let rule = Rule::<String>::Hostname(HostnameOptions::default());
+  let rule = Rule::<str>::Hostname(HostnameOptions::default());
   c.bench_function("hostname valid", |b| {
     b.iter(|| rule.validate_ref("example.com"))
   });
@@ -80,7 +80,7 @@ fn bench_numeric_step(c: &mut Criterion) {
 // ============================================================================
 
 fn bench_composite_all(c: &mut Criterion) {
-  let rule = Rule::<String>::Required
+  let rule = Rule::<str>::Required
     .and(Rule::MinLength(3))
     .and(Rule::MaxLength(50))
     .and(Rule::pattern(r"^[a-zA-Z0-9_]+$").unwrap());
@@ -107,27 +107,27 @@ fn bench_composite_any(c: &mut Criterion) {
 }
 
 // ============================================================================
-// `&str` vs `&String` entry points (#315)
+// `&str` vs `&String` entry points (#315, #316): neither copies
 // ============================================================================
 
 fn bench_string_custom_str_vs_string(c: &mut Criterion) {
   use std::sync::Arc;
-  let rule = Rule::<String>::custom(Arc::new(|v: &String| {
+  let rule = Rule::<str>::custom(Arc::new(|v: &str| {
     std::hint::black_box(v.len());
     Ok(())
   }));
   let owned = String::from("hello_world");
 
-  c.bench_function("custom rule via &str (copies)", |b| {
+  c.bench_function("custom rule via &str", |b| {
     b.iter(|| rule.validate_ref("hello_world"))
   });
-  c.bench_function("custom rule via &String (no copy)", |b| {
+  c.bench_function("custom rule via &String", |b| {
     b.iter(|| rule.validate_ref(&owned))
   });
 }
 
 fn bench_string_with_message_valid(c: &mut Criterion) {
-  let rule = Rule::<String>::MinLength(3).with_message("Too short.");
+  let rule = Rule::<str>::MinLength(3).with_message("Too short.");
   let owned = "x".repeat(4096);
 
   c.bench_function("with_message valid, 4KB via &str", |b| {

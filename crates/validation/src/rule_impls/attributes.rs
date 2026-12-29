@@ -10,7 +10,10 @@ use crate::traits::ToAttributesList;
 // ToAttributesList Implementation for Rule
 // ============================================================================
 
-impl<T: Serialize> ToAttributesList for Rule<T> {
+impl<T: ?Sized + ToOwned> ToAttributesList for Rule<T>
+where
+  T::Owned: Serialize,
+{
   /// Converts rule variants to HTML attribute key-value pairs.
   ///
   /// Returns a list of attribute name/value pairs suitable for HTML form elements.
@@ -41,14 +44,14 @@ impl<T: Serialize> ToAttributesList for Rule<T> {
   /// ```rust
   /// use walrs_validation::{Rule, ToAttributesList};
   ///
-  /// let rule = Rule::<String>::MinLength(3);
+  /// let rule = Rule::<str>::MinLength(3);
   /// let attrs = rule.to_attributes_list().unwrap();
   /// assert_eq!(attrs.len(), 1);
   /// assert_eq!(attrs[0].0, "minlength");
   /// assert_eq!(attrs[0].1, serde_json::json!(3));
   ///
   /// // Composite rules flatten attributes
-  /// let composite = Rule::<String>::MinLength(3).and(Rule::MaxLength(50));
+  /// let composite = Rule::<str>::MinLength(3).and(Rule::MaxLength(50));
   /// let attrs = composite.to_attributes_list().unwrap();
   /// assert_eq!(attrs.len(), 2);
   /// ```
@@ -156,7 +159,7 @@ mod tests {
 
   #[test]
   fn test_to_attributes_list_required() {
-    let rule = Rule::<String>::Required;
+    let rule = Rule::<str>::Required;
     let attrs = rule.to_attributes_list().unwrap();
     assert_eq!(attrs.len(), 1);
     assert_eq!(attrs[0].0, "required");
@@ -165,7 +168,7 @@ mod tests {
 
   #[test]
   fn test_to_attributes_list_min_length() {
-    let rule = Rule::<String>::MinLength(3);
+    let rule = Rule::<str>::MinLength(3);
     let attrs = rule.to_attributes_list().unwrap();
     assert_eq!(attrs.len(), 1);
     assert_eq!(attrs[0].0, "minlength");
@@ -174,7 +177,7 @@ mod tests {
 
   #[test]
   fn test_to_attributes_list_max_length() {
-    let rule = Rule::<String>::MaxLength(50);
+    let rule = Rule::<str>::MaxLength(50);
     let attrs = rule.to_attributes_list().unwrap();
     assert_eq!(attrs.len(), 1);
     assert_eq!(attrs[0].0, "maxlength");
@@ -183,7 +186,7 @@ mod tests {
 
   #[test]
   fn test_to_attributes_list_exact_length() {
-    let rule = Rule::<String>::ExactLength(10);
+    let rule = Rule::<str>::ExactLength(10);
     let attrs = rule.to_attributes_list().unwrap();
     assert_eq!(attrs.len(), 2);
     assert_eq!(attrs[0].0, "minlength");
@@ -194,7 +197,7 @@ mod tests {
 
   #[test]
   fn test_to_attributes_list_pattern() {
-    let rule = Rule::<String>::pattern(r"^\w+$").unwrap();
+    let rule = Rule::<str>::pattern(r"^\w+$").unwrap();
     let attrs = rule.to_attributes_list().unwrap();
     assert_eq!(attrs.len(), 1);
     assert_eq!(attrs[0].0, "pattern");
@@ -203,7 +206,7 @@ mod tests {
 
   #[test]
   fn test_to_attributes_list_email() {
-    let rule = Rule::<String>::Email(Default::default());
+    let rule = Rule::<str>::Email(Default::default());
     let attrs = rule.to_attributes_list().unwrap();
     assert_eq!(attrs.len(), 1);
     assert_eq!(attrs[0].0, "type");
@@ -212,7 +215,7 @@ mod tests {
 
   #[test]
   fn test_to_attributes_list_url() {
-    let rule = Rule::<String>::Url(Default::default());
+    let rule = Rule::<str>::Url(Default::default());
     let attrs = rule.to_attributes_list().unwrap();
     assert_eq!(attrs.len(), 1);
     assert_eq!(attrs[0].0, "type");
@@ -259,7 +262,7 @@ mod tests {
 
   #[test]
   fn test_to_attributes_list_all_composite() {
-    let rule = Rule::<String>::MinLength(3).and(Rule::MaxLength(50));
+    let rule = Rule::<str>::MinLength(3).and(Rule::MaxLength(50));
     let attrs = rule.to_attributes_list().unwrap();
     assert_eq!(attrs.len(), 2);
     assert_eq!(attrs[0].0, "minlength");
@@ -270,7 +273,7 @@ mod tests {
 
   #[test]
   fn test_to_attributes_list_any_composite() {
-    let rule = Rule::<String>::Email(Default::default()).or(Rule::Url(Default::default()));
+    let rule = Rule::<str>::Email(Default::default()).or(Rule::Url(Default::default()));
     let attrs = rule.to_attributes_list().unwrap();
     assert!(attrs.iter().any(|(k, v)| k == "type" && v == "email"));
     assert!(attrs.iter().any(|(k, v)| k == "type" && v == "url"));
@@ -278,7 +281,7 @@ mod tests {
 
   #[test]
   fn test_to_attributes_list_complex_composite() {
-    let rule = Rule::<String>::Required
+    let rule = Rule::<str>::Required
       .and(Rule::MinLength(5))
       .and(Rule::MaxLength(100))
       .and(Rule::pattern(r"^\w+$").unwrap());
@@ -292,16 +295,16 @@ mod tests {
 
   #[test]
   fn test_to_attributes_list_non_mappable_returns_none() {
-    let rule = Rule::<String>::Equals("test".to_string());
+    let rule = Rule::<str>::Equals("test".to_string());
     assert!(rule.to_attributes_list().is_none());
 
-    let rule = Rule::<String>::OneOf(vec!["a".to_string(), "b".to_string()]);
+    let rule = Rule::<str>::OneOf(vec!["a".to_string(), "b".to_string()]);
     assert!(rule.to_attributes_list().is_none());
 
-    let rule = Rule::<String>::MinLength(3).not();
+    let rule = Rule::<str>::MinLength(3).not();
     assert!(rule.to_attributes_list().is_none());
 
-    let rule = Rule::<String>::When {
+    let rule = Rule::<str>::When {
       condition: Condition::IsNotEmpty,
       then_rule: Box::new(Rule::MinLength(3)),
       else_rule: None,
@@ -311,7 +314,7 @@ mod tests {
 
   #[test]
   fn test_to_attributes_list_with_message_delegates() {
-    let inner_rule = Rule::<String>::MinLength(5);
+    let inner_rule = Rule::<str>::MinLength(5);
     let rule = Rule::WithMessage {
       rule: Box::new(inner_rule),
       message: Some(Message::Static("Custom message.".to_string())),
@@ -325,7 +328,7 @@ mod tests {
 
   #[test]
   fn test_to_attributes_list_empty_all_returns_none() {
-    let rule = Rule::<String>::All(vec![Rule::Equals("test".to_string())]);
+    let rule = Rule::<str>::All(vec![Rule::Equals("test".to_string())]);
     assert!(rule.to_attributes_list().is_none());
   }
 

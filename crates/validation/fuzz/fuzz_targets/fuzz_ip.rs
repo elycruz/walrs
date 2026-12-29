@@ -7,7 +7,7 @@ use walrs_validation::{IpOptions, Rule};
 fuzz_target!(|data: &[u8]| {
     if let Ok(s) = std::str::from_utf8(data) {
         // Default (IPv4 + IPv6, with literal)
-        let rule = Rule::<String>::Ip(IpOptions::default());
+        let rule = Rule::<str>::Ip(IpOptions::default());
         let _ = rule.validate_ref(s);
 
         // IPv4 only
@@ -17,7 +17,7 @@ fuzz_target!(|data: &[u8]| {
             allow_ipvfuture: false,
             allow_literal: false,
         };
-        let rule = Rule::<String>::Ip(opts);
+        let rule = Rule::<str>::Ip(opts);
         let _ = rule.validate_ref(s);
 
         // IPv6 only, with literal notation
@@ -27,7 +27,7 @@ fuzz_target!(|data: &[u8]| {
             allow_ipvfuture: false,
             allow_literal: true,
         };
-        let rule = Rule::<String>::Ip(opts);
+        let rule = Rule::<str>::Ip(opts);
         let _ = rule.validate_ref(s);
 
         // IPvFuture enabled
@@ -37,7 +37,7 @@ fuzz_target!(|data: &[u8]| {
             allow_ipvfuture: true,
             allow_literal: true,
         };
-        let rule = Rule::<String>::Ip(opts);
+        let rule = Rule::<str>::Ip(opts);
         let _ = rule.validate_ref(s);
     }
 });

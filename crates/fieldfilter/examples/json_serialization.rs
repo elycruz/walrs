@@ -58,7 +58,7 @@ fn main() {
 
   // Example 4: Serialize complex rule compositions
   println!("\n4. Serialize complex rule compositions:");
-  let complex_rule = Rule::<String>::Required
+  let complex_rule = Rule::<str>::Required
     .and(Rule::MinLength(8))
     .and(Rule::pattern(r"[A-Z]").unwrap())
     .and(Rule::pattern(r"[0-9]").unwrap());
@@ -68,7 +68,7 @@ fn main() {
 
   // Example 5: Serialize Rule::Any
   println!("\n5. Serialize Rule::Any:");
-  let any_rule = Rule::<String>::Any(vec![
+  let any_rule = Rule::<str>::Any(vec![
     Rule::Email(Default::default()),
     Rule::pattern(r"^\d{10}$").unwrap(),
   ]);

@@ -10,7 +10,7 @@ fn main() {
   // -------------------------------------------------------------------------
   // `.and()` — both rules must pass (fail-fast)
   // -------------------------------------------------------------------------
-  let password_rule = Rule::<String>::MinLength(8)
+  let password_rule = Rule::<str>::MinLength(8)
     .and(Rule::MaxLength(64))
     .and(Rule::pattern(r"[A-Z]").unwrap()) // must contain uppercase
     .and(Rule::pattern(r"[0-9]").unwrap()); // must contain digit
@@ -26,7 +26,7 @@ fn main() {
   // `.or()` — at least one rule must pass
   // -------------------------------------------------------------------------
   // Accept either a US phone (+1...) or an international phone (+44...)
-  let phone_rule = Rule::<String>::pattern(r"^\+1\d{10}$")
+  let phone_rule = Rule::<str>::pattern(r"^\+1\d{10}$")
     .unwrap()
     .or(Rule::pattern(r"^\+44\d{10}$").unwrap());
 
@@ -39,7 +39,7 @@ fn main() {
   // -------------------------------------------------------------------------
   // `.not()` — negates the inner rule
   // -------------------------------------------------------------------------
-  let no_reserved_rule = Rule::<String>::OneOf(vec![
+  let no_reserved_rule = Rule::<str>::OneOf(vec![
     "admin".to_string(),
     "root".to_string(),
     "system".to_string(),
@@ -84,7 +84,7 @@ fn main() {
   // -------------------------------------------------------------------------
   // Complex composition: username validation
   // -------------------------------------------------------------------------
-  let username_rule = Rule::<String>::Required
+  let username_rule = Rule::<str>::Required
     .and(Rule::MinLength(3))
     .and(Rule::MaxLength(30))
     .and(Rule::pattern(r"^[a-zA-Z][a-zA-Z0-9_\-]*$").unwrap())

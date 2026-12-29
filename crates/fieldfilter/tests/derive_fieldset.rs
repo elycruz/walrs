@@ -766,7 +766,7 @@ mod derive_tests {
 
   // ---- Sync `custom` validators ----
 
-  // `&str` on String fields, matching `custom_async`.
+  // String fields use `Rule<str>`, so custom validators take `&str`.
   fn validate_sku(value: &str) -> walrs_fieldfilter::RuleResult {
     if value.len() == 8 && value.chars().all(|c| c.is_alphanumeric()) {
       Ok(())
@@ -775,8 +775,7 @@ mod derive_tests {
     }
   }
 
-  // `&String` keeps working.
-  fn not_reserved(value: &String) -> walrs_fieldfilter::RuleResult {
+  fn not_reserved(value: &str) -> walrs_fieldfilter::RuleResult {
     if value == "reserved" {
       Err(Violation::new(ViolationType::CustomError, "reserved"))
     } else {

@@ -8,8 +8,8 @@ use walrs_validation::{Rule, ValidateAsync, ValidateRefAsync, Violation, Violati
 // Helper: a simple async validator closure
 // ---------------------------------------------------------------------------
 
-fn async_is_not_banned(banned: &'static str) -> Rule<String> {
-  Rule::custom_async(Arc::new(move |value: &String| {
+fn async_is_not_banned(banned: &'static str) -> Rule<str> {
+  Rule::custom_async(Arc::new(move |value: &str| {
     Box::pin(async move {
       if value == banned {
         Err(Violation::new(ViolationType::CustomError, "banned value"))
@@ -20,10 +20,10 @@ fn async_is_not_banned(banned: &'static str) -> Rule<String> {
   }))
 }
 
-fn async_str_is_not_banned(banned: &'static str) -> Rule<String> {
-  Rule::custom_async(Arc::new(move |value: &String| {
+fn async_str_is_not_banned(banned: &'static str) -> Rule<str> {
+  Rule::custom_async(Arc::new(move |value: &str| {
     Box::pin(async move {
-      if value.as_str() == banned {
+      if value == banned {
         Err(Violation::new(ViolationType::CustomError, "banned value"))
       } else {
         Ok(())
@@ -51,7 +51,7 @@ async fn custom_async_string_fails() {
 
 #[tokio::test]
 async fn sync_rule_works_via_async_string() {
-  let rule = Rule::<String>::MinLength(3);
+  let rule = Rule::<str>::MinLength(3);
   assert!(rule.validate_ref_async("hello").await.is_ok());
   assert!(rule.validate_ref_async("hi").await.is_err());
 }
@@ -98,7 +98,7 @@ async fn sync_rule_works_via_async_numeric() {
 
 #[tokio::test]
 async fn all_with_async_children() {
-  let rule = Rule::<String>::MinLength(3).and(async_str_is_not_banned("bad"));
+  let rule = Rule::<str>::MinLength(3).and(async_str_is_not_banned("bad"));
   assert!(rule.validate_ref_async("good").await.is_ok());
   assert!(rule.validate_ref_async("hi").await.is_err()); // too short
   assert!(rule.validate_ref_async("bad").await.is_err()); // banned
@@ -107,7 +107,7 @@ async fn all_with_async_children() {
 #[tokio::test]
 async fn any_with_async_children() {
   // Either passes min-length OR is not banned
-  let rule = Rule::<String>::MinLength(100).or(async_str_is_not_banned("bad"));
+  let rule = Rule::<str>::MinLength(100).or(async_str_is_not_banned("bad"));
   assert!(rule.validate_ref_async("good").await.is_ok()); // fails length, passes async
   assert!(rule.validate_ref_async("bad").await.is_err()); // fails both
 }
@@ -137,7 +137,7 @@ async fn when_with_async_then_branch() {
 
 #[tokio::test]
 async fn all_mixed_sync_and_async() {
-  let rule = Rule::<String>::All(vec![
+  let rule = Rule::<str>::All(vec![
     Rule::Required,
     Rule::MinLength(2),
     async_str_is_not_banned("bad"),
@@ -149,7 +149,7 @@ async fn all_mixed_sync_and_async() {
 
 #[tokio::test]
 async fn any_mixed_sync_and_async() {
-  let rule = Rule::<String>::Any(vec![Rule::ExactLength(3), async_str_is_not_banned("bad")]);
+  let rule = Rule::<str>::Any(vec![Rule::ExactLength(3), async_str_is_not_banned("bad")]);
   assert!(rule.validate_ref_async("hi").await.is_ok()); // fails length, passes async
   assert!(rule.validate_ref_async("bad").await.is_ok()); // passes length (3 chars)
 }
@@ -183,7 +183,7 @@ fn custom_async_numeric_in_sync_context_is_skipped() {
 #[tokio::test]
 async fn when_with_async_else_branch_string_passes() {
   // condition: IsNotEmpty, value "" → false → else_rule runs
-  let rule = Rule::<String>::MinLength(3).when_else(
+  let rule = Rule::<str>::MinLength(3).when_else(
     walrs_validation::Condition::IsNotEmpty,
     async_str_is_not_banned("bad"),
   );
@@ -193,7 +193,7 @@ async fn when_with_async_else_branch_string_passes() {
 
 #[tokio::test]
 async fn when_with_async_else_branch_string_with_equals_condition() {
-  let rule = Rule::<String>::MinLength(100).when_else(
+  let rule = Rule::<str>::MinLength(100).when_else(
     walrs_validation::Condition::Equals("trigger".to_string()),
     async_str_is_not_banned("forbidden"),
   );
@@ -223,11 +223,11 @@ async fn when_with_async_else_branch_numeric() {
 
 #[tokio::test]
 async fn nested_async_else_in_all() {
-  let when_rule = Rule::<String>::MinLength(100).when_else(
+  let when_rule = Rule::<str>::MinLength(100).when_else(
     walrs_validation::Condition::IsNotEmpty,
     async_str_is_not_banned("bad"),
   );
-  let rule = Rule::<String>::All(vec![when_rule, Rule::MinLength(1)]);
+  let rule = Rule::<str>::All(vec![when_rule, Rule::MinLength(1)]);
   // "good" → condition true → then_rule: len 4 < 100 → Err (All short-circuits)
   assert!(rule.validate_ref_async("good").await.is_err());
   // "" → condition false → else_rule: "" ≠ "bad" → Ok, but MinLength(1) → Err
@@ -237,19 +237,19 @@ async fn nested_async_else_in_all() {
 }
 
 // ============================================================================
-// #315: `&String` callers reach async custom functions without a copy
+// #316: async custom functions and message providers borrow the caller's bytes
 // ============================================================================
 
 #[tokio::test]
-async fn validate_ref_async_string_passes_callers_string_through() {
+async fn async_custom_receives_callers_str_without_copy() {
   use std::sync::atomic::{AtomicUsize, Ordering};
 
   let custom_seen = Arc::new(AtomicUsize::new(0));
   let msg_seen = Arc::new(AtomicUsize::new(0));
   let (c, m) = (custom_seen.clone(), msg_seen.clone());
 
-  let rule = Rule::<String>::custom_async(Arc::new(move |value: &String| {
-    c.store(value as *const String as usize, Ordering::SeqCst);
+  let rule = Rule::<str>::custom_async(Arc::new(move |value: &str| {
+    c.store(value.as_ptr() as usize, Ordering::SeqCst);
     Box::pin(async move {
       if value == "ok" {
         Ok(())
@@ -260,43 +260,34 @@ async fn validate_ref_async_string_passes_callers_string_through() {
   }))
   .with_message_provider(
     move |ctx| {
-      m.store(ctx.value as *const String as usize, Ordering::SeqCst);
+      m.store(ctx.value.as_ptr() as usize, Ordering::SeqCst);
       format!("bad: {}", ctx.value)
     },
     None,
   );
 
-  let ok = String::from("ok");
-  assert!(
-    ValidateRefAsync::<String>::validate_ref_async(&rule, &ok)
-      .await
-      .is_ok()
-  );
-  assert_eq!(
-    custom_seen.load(Ordering::SeqCst),
-    &ok as *const String as usize
-  );
+  // `&str` entry point (the path that used to copy).
+  let ok = "ok";
+  assert!(rule.validate_ref_async(ok).await.is_ok());
+  assert_eq!(custom_seen.load(Ordering::SeqCst), ok.as_ptr() as usize);
 
-  let bad = String::from("bad");
-  let err = ValidateRefAsync::<String>::validate_ref_async(&rule, &bad)
-    .await
-    .unwrap_err();
+  let bad = "bad";
+  let err = rule.validate_ref_async(bad).await.unwrap_err();
   assert_eq!(err.message(), "bad: bad");
-  assert_eq!(
-    msg_seen.load(Ordering::SeqCst),
-    &bad as *const String as usize
-  );
+  assert_eq!(msg_seen.load(Ordering::SeqCst), bad.as_ptr() as usize);
 
-  // Option<String> entry points borrow the inner String too.
+  // `&String` and `Option<String>` entry points.
+  let owned = String::from("ok");
+  assert!(rule.validate_ref_async(&owned).await.is_ok());
+  assert_eq!(custom_seen.load(Ordering::SeqCst), owned.as_ptr() as usize);
+
   let opt = Some(String::from("ok"));
   assert!(rule.validate_ref_async(&opt).await.is_ok());
   assert_eq!(
     custom_seen.load(Ordering::SeqCst),
-    opt.as_ref().unwrap() as *const String as usize
+    opt.as_ref().unwrap().as_ptr() as usize
   );
   assert!(rule.validate_async(Some(String::from("ok"))).await.is_ok());
-
-  // `&str` callers still work (one copy for the custom function).
   assert!(rule.validate_ref_async("ok").await.is_ok());
   assert_eq!(
     rule.validate_ref_async("x").await.unwrap_err().message(),

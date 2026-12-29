@@ -2,7 +2,7 @@ use crate::Violation;
 use crate::rule::{Rule, RuleResult};
 use crate::traits::WithLength;
 
-impl<T: WithLength> Rule<T> {
+impl<T: WithLength + ?Sized + ToOwned> Rule<T> {
   /// Validates a collection's length against this rule.
   #[allow(dead_code)] // Reserved for a future public API
   pub(crate) fn validate_len(&self, value: &T) -> RuleResult {
@@ -283,8 +283,7 @@ mod tests {
     assert!(rule.validate_len(&vec![]).is_err());
   }
 
-  // Note: Slice validation ([T]) is not supported because Rule<T> requires T: Sized.
-  // Use Vec<T> or other sized collection types instead.
+  // Note: slices ([T]) are not covered here; use Vec<T> or another owned collection.
 
   #[test]
   fn test_validate_len_hashmap() {

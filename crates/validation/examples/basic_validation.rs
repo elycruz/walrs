@@ -9,7 +9,7 @@ fn main() {
   // -------------------------------------------------------------------------
   // String length validation
   // -------------------------------------------------------------------------
-  let username_rule = Rule::<String>::MinLength(3).and(Rule::MaxLength(20));
+  let username_rule = Rule::<str>::MinLength(3).and(Rule::MaxLength(20));
 
   assert!(username_rule.validate_ref("alice").is_ok());
   assert!(username_rule.validate_ref("ab").is_err());
@@ -24,7 +24,7 @@ fn main() {
   // -------------------------------------------------------------------------
   // Exact length
   // -------------------------------------------------------------------------
-  let pin_rule = Rule::<String>::ExactLength(4);
+  let pin_rule = Rule::<str>::ExactLength(4);
   assert!(pin_rule.validate_ref("1234").is_ok());
   assert!(pin_rule.validate_ref("12345").is_err());
 
@@ -33,7 +33,7 @@ fn main() {
   // -------------------------------------------------------------------------
   // Required (non-empty)
   // -------------------------------------------------------------------------
-  let required_rule = Rule::<String>::Required;
+  let required_rule = Rule::<str>::Required;
   assert!(required_rule.validate_ref("hello").is_ok());
   assert!(required_rule.validate_ref("").is_err());
   assert!(required_rule.validate_ref("   ").is_err()); // whitespace-only is empty
@@ -43,7 +43,7 @@ fn main() {
   // -------------------------------------------------------------------------
   // Regex pattern matching
   // -------------------------------------------------------------------------
-  let slug_rule = Rule::<String>::pattern(r"(?i)^[\w\-]{1,100}$").unwrap();
+  let slug_rule = Rule::<str>::pattern(r"(?i)^[\w\-]{1,100}$").unwrap();
   assert!(slug_rule.validate_ref("my-article-title").is_ok());
   assert!(slug_rule.validate_ref("invalid slug!").is_err());
 
