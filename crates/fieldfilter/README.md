@@ -32,6 +32,15 @@ let sanitized_field: Field<String> = FieldBuilder::default()
     .build()
     .unwrap();
 
+// Same field, with the filters composed via `FilterOp::then`
+// (`.try_filter(..)` / `.try_filters(vec![..])` do the same for `TryFilterOp`)
+let composed_field: Field<String> = FieldBuilder::default()
+    .rule(Rule::Required.and(Rule::MinLength(3)))
+    .filter(FilterOp::Trim.then(FilterOp::Lowercase))
+    .build()
+    .unwrap();
+assert_eq!(composed_field.filter_ref("  HELLO  "), sanitized_field.filter_ref("  HELLO  "));
+
 // Validate
 assert!(required_field.validate("".to_string()).is_err());
 assert!(sanitized_field.validate("hello".to_string()).is_ok());

@@ -108,7 +108,10 @@ where
   #[builder(default = "None")]
   pub rule: Option<Rule<T::Ref>>,
 
-  /// Filters to apply before validation. Use `FilterOp::Chain` for multiple filters.
+  /// Filters to apply, in order, before validation.
+  ///
+  /// The builder also offers [`FieldBuilder::filter`], which takes a single
+  /// (possibly composed) filter, e.g. `.filter(FilterOp::Trim.then(FilterOp::Lowercase))`.
   #[serde(skip_serializing_if = "Option::is_none")]
   #[builder(default = "None")]
   pub filters: Option<Vec<FilterOp<T>>>,
@@ -117,6 +120,9 @@ where
   ///
   /// If any fallible filter fails, the error is converted to a `Violation`
   /// and returned as part of the validation error pipeline.
+  ///
+  /// The builder also offers [`FieldBuilder::try_filter`], which takes a single
+  /// (possibly composed) fallible filter.
   #[serde(skip_serializing_if = "Option::is_none")]
   #[builder(default = "None")]
   pub try_filters: Option<Vec<TryFilterOp<T>>>,
@@ -152,6 +158,52 @@ where
       && self.filters == other.filters
       && self.try_filters == other.try_filters
       && self.break_on_failure == other.break_on_failure
+  }
+}
+
+impl<T: FieldValue> FieldBuilder<T> {
+  /// Sets a single (possibly composed) infallible filter.
+  ///
+  /// Equivalent to `.filters(vec![op])`; replaces any filters set earlier.
+  ///
+  /// # Example
+  ///
+  /// ```rust
+  /// use walrs_fieldfilter::{FieldBuilder, FilterOp};
+  ///
+  /// let field = FieldBuilder::<String>::default()
+  ///     .filter(FilterOp::Trim.then(FilterOp::Lowercase))
+  ///     .build()
+  ///     .unwrap();
+  ///
+  /// assert_eq!(field.filter_ref("  HELLO  "), "hello");
+  /// ```
+  pub fn filter(&mut self, op: FilterOp<T>) -> &mut Self {
+    self.filters = Some(Some(vec![op]));
+    self
+  }
+
+  /// Sets a single (possibly composed) fallible filter.
+  ///
+  /// Equivalent to `.try_filters(vec![op.into()])`; replaces any fallible
+  /// filters set earlier. Accepts a [`TryFilterOp`] or a plain [`FilterOp`].
+  ///
+  /// # Example
+  ///
+  /// ```rust
+  /// use walrs_fieldfilter::{FieldBuilder, FilterOp, TryFilterOp};
+  ///
+  /// let field = FieldBuilder::<String>::default()
+  ///     .try_filter(FilterOp::Trim.try_then(TryFilterOp::ToInt))
+  ///     .build()
+  ///     .unwrap();
+  ///
+  /// assert_eq!(field.try_filter_ref("  042  ").unwrap(), "42");
+  /// assert!(field.try_filter_ref("abc").is_err());
+  /// ```
+  pub fn try_filter(&mut self, op: impl Into<TryFilterOp<T>>) -> &mut Self {
+    self.try_filters = Some(Some(vec![op.into()]));
+    self
   }
 }
 
@@ -826,5 +878,63 @@ mod tests {
     // locale preserved when rule is None
     assert!(field.locale.is_some());
     assert!(field.rule.is_none());
+  }
+}
+
+#[cfg(test)]
+mod builder_filter_tests {
+  use super::*;
+
+  #[test]
+  fn test_builder_filter_matches_filters() {
+    let composed = FieldBuilder::<String>::default()
+      .filter(FilterOp::Trim.then(FilterOp::Lowercase))
+      .rule(Rule::MinLength(3))
+      .build()
+      .unwrap();
+    let listed = FieldBuilder::<String>::default()
+      .filters(vec![FilterOp::Trim, FilterOp::Lowercase])
+      .rule(Rule::MinLength(3))
+      .build()
+      .unwrap();
+
+    for input in ["  HELLO  ", "hello", "  A ", ""] {
+      assert_eq!(
+        composed.sanitize(input.to_string()),
+        listed.sanitize(input.to_string())
+      );
+      assert_eq!(composed.filter_ref(input), listed.filter_ref(input));
+    }
+    assert_eq!(composed.filters.as_ref().map(Vec::len), Some(1));
+  }
+
+  #[test]
+  fn test_builder_filter_replaces_filters() {
+    let field = FieldBuilder::<String>::default()
+      .filters(vec![FilterOp::Uppercase])
+      .filter(FilterOp::Trim)
+      .build()
+      .unwrap();
+    assert_eq!(field.filter_ref(" a "), "a");
+  }
+
+  #[test]
+  fn test_builder_try_filter() {
+    let field = FieldBuilder::<String>::default()
+      .try_filter(FilterOp::Trim.try_then(TryFilterOp::ToInt))
+      .build()
+      .unwrap();
+    assert_eq!(field.sanitize("  +7 ".to_string()).unwrap(), "7");
+    assert!(field.sanitize("seven".to_string()).is_err());
+    assert_eq!(field.try_filters.as_ref().map(Vec::len), Some(1));
+  }
+
+  #[test]
+  fn test_builder_try_filter_accepts_filter_op() {
+    let field = FieldBuilder::<String>::default()
+      .try_filter(FilterOp::Uppercase)
+      .build()
+      .unwrap();
+    assert_eq!(field.try_filter("a".to_string()).unwrap(), "A");
   }
 }

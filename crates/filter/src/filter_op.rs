@@ -384,6 +384,55 @@ impl<T: PartialEq> PartialEq for FilterOp<T> {
 }
 
 // ============================================================================
+// FilterOp Combinators
+// ============================================================================
+
+impl<T> FilterOp<T> {
+  /// Sequences this filter with another: `self` is applied first, then `next`.
+  ///
+  /// Builds a [`Chain`](Self::Chain); when `self` is already a `Chain`, `next`
+  /// is appended to it, so repeated calls stay flat.
+  ///
+  /// # Example
+  ///
+  /// ```rust
+  /// use walrs_filter::FilterOp;
+  ///
+  /// let filter = FilterOp::<String>::Trim
+  ///     .then(FilterOp::Lowercase)
+  ///     .then(FilterOp::Truncate { max_length: 5 });
+  ///
+  /// assert_eq!(filter.apply_ref("  HELLO WORLD  "), "hello");
+  /// ```
+  pub fn then(self, next: FilterOp<T>) -> FilterOp<T> {
+    match self {
+      FilterOp::Chain(mut ops) => {
+        ops.push(next);
+        FilterOp::Chain(ops)
+      }
+      _ => FilterOp::Chain(vec![self, next]),
+    }
+  }
+
+  /// Sequences this infallible filter with a fallible one, producing a
+  /// [`TryFilterOp`](crate::TryFilterOp).
+  ///
+  /// # Example
+  ///
+  /// ```rust
+  /// use walrs_filter::{FilterOp, TryFilterOp};
+  ///
+  /// let filter = FilterOp::<String>::Trim.try_then(TryFilterOp::ToInt);
+  ///
+  /// assert_eq!(filter.try_apply("  +42  ".to_string()).unwrap(), "42");
+  /// assert!(filter.try_apply("  abc  ".to_string()).is_err());
+  /// ```
+  pub fn try_then(self, next: impl Into<crate::TryFilterOp<T>>) -> crate::TryFilterOp<T> {
+    crate::TryFilterOp::from(self).then(next)
+  }
+}
+
+// ============================================================================
 // String FilterOp Implementation
 // ============================================================================
 
@@ -1536,5 +1585,75 @@ mod tests {
     );
     assert!(url.contains("UrlEncode"));
     assert!(url.contains("encode_unreserved"));
+  }
+}
+
+#[cfg(test)]
+mod combinator_tests {
+  use super::*;
+  use crate::TryFilterOp;
+
+  #[test]
+  fn test_then_builds_chain() {
+    let op = FilterOp::<String>::Trim.then(FilterOp::Lowercase);
+    assert_eq!(
+      op,
+      FilterOp::Chain(vec![FilterOp::Trim, FilterOp::Lowercase])
+    );
+  }
+
+  #[test]
+  fn test_then_appends_to_existing_chain() {
+    let op = FilterOp::<String>::Trim
+      .then(FilterOp::Lowercase)
+      .then(FilterOp::Digits);
+    assert_eq!(
+      op,
+      FilterOp::Chain(vec![FilterOp::Trim, FilterOp::Lowercase, FilterOp::Digits])
+    );
+  }
+
+  #[test]
+  fn test_then_applies_in_order_string() {
+    // Truncate-then-trim differs from trim-then-truncate.
+    let a = FilterOp::<String>::Trim.then(FilterOp::Truncate { max_length: 3 });
+    let b = FilterOp::<String>::Truncate { max_length: 3 }.then(FilterOp::Trim);
+    assert_eq!(a.apply_ref("  hello"), "hel");
+    assert_eq!(b.apply_ref("  hello"), "h");
+  }
+
+  #[test]
+  fn test_then_applies_in_order_numeric() {
+    let double = FilterOp::<i32>::Custom(Arc::new(|v| v * 2));
+    let clamp = FilterOp::Clamp { min: 0, max: 10 };
+    assert_eq!(clamp.clone().then(double.clone()).apply(8), 16);
+    assert_eq!(double.then(clamp).apply(8), 10);
+  }
+
+  #[test]
+  fn test_then_with_chain_argument_still_applies_all() {
+    let tail = FilterOp::<String>::Lowercase.then(FilterOp::Truncate { max_length: 2 });
+    let op = FilterOp::Trim.then(tail);
+    assert_eq!(op.apply_ref("  HELLO  "), "he");
+  }
+
+  #[test]
+  fn test_try_then_with_try_filter_op() {
+    let op = FilterOp::<String>::Trim.try_then(TryFilterOp::ToInt);
+    assert_eq!(
+      op,
+      TryFilterOp::Chain(vec![
+        TryFilterOp::Infallible(FilterOp::Trim),
+        TryFilterOp::ToInt
+      ])
+    );
+    assert_eq!(op.try_apply("  042 ".to_string()).unwrap(), "42");
+    assert!(op.try_apply("x".to_string()).is_err());
+  }
+
+  #[test]
+  fn test_try_then_with_filter_op() {
+    let op = FilterOp::<String>::Trim.try_then(FilterOp::Uppercase);
+    assert_eq!(op.try_apply(" a ".to_string()).unwrap(), "A");
   }
 }
