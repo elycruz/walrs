@@ -16,14 +16,14 @@
 //! use walrs_validation::rule::{Rule, Condition};
 //!
 //! // Simple rules
-//! let min_length = Rule::<String>::MinLength(3);
-//! let max_length = Rule::<String>::MaxLength(50);
+//! let min_length = Rule::<str>::MinLength(3);
+//! let max_length = Rule::<str>::MaxLength(50);
 //!
 //! // Composed rule using combinators
 //! let length_rule = min_length.and(max_length);
 //!
 //! // Conditional rule
-//! let conditional = Rule::<String>::When {
+//! let conditional = Rule::<str>::When {
 //!     condition: Condition::IsNotEmpty,
 //!     then_rule: Box::new(Rule::MinLength(5)),
 //!     else_rule: None,
@@ -31,6 +31,7 @@
 //! ```
 
 use serde::{Deserialize, Serialize};
+use std::borrow::Borrow;
 use std::fmt::{self, Debug};
 use std::sync::Arc;
 
@@ -40,7 +41,6 @@ use std::pin::Pin;
 use crate::options::{
   DateOptions, DateRangeOptions, EmailOptions, HostnameOptions, IpOptions, UriOptions, UrlOptions,
 };
-use crate::rule_impls::string::StrArg;
 use crate::traits::IsEmpty;
 use crate::{Message, MessageContext, Violation};
 
@@ -149,9 +149,16 @@ pub type CustomAsyncFn<T> = Arc<
 ///
 /// Conditions determine whether the `then_rule` or `else_rule` of a `When` rule
 /// should be applied. Most variants are serializable for config-driven validation.
-#[derive(Clone, Serialize, Deserialize)]
+///
+/// `T` is the borrowed form of the value (`str` for strings); comparison
+/// operands are stored in its owned form (`String`).
+#[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
-pub enum Condition<T> {
+#[serde(bound(
+  serialize = "T::Owned: Serialize",
+  deserialize = "T::Owned: Deserialize<'de>"
+))]
+pub enum Condition<T: ?Sized + ToOwned> {
   /// Value is empty (for strings: empty or whitespace-only)
   IsEmpty,
 
@@ -159,13 +166,13 @@ pub enum Condition<T> {
   IsNotEmpty,
 
   /// Value equals the specified value
-  Equals(T),
+  Equals(T::Owned),
 
   /// Value is greater than the specified value
-  GreaterThan(T),
+  GreaterThan(T::Owned),
 
   /// Value is less than the specified value
-  LessThan(T),
+  LessThan(T::Owned),
 
   /// Value matches a regex pattern (pre-compiled)
   Matches(CompiledPattern),
@@ -175,7 +182,27 @@ pub enum Condition<T> {
   Custom(Arc<dyn Fn(&T) -> bool + Send + Sync>),
 }
 
-impl<T: Debug> Debug for Condition<T> {
+impl<T: ?Sized + ToOwned> Clone for Condition<T>
+where
+  T::Owned: Clone,
+{
+  fn clone(&self) -> Self {
+    match self {
+      Self::IsEmpty => Self::IsEmpty,
+      Self::IsNotEmpty => Self::IsNotEmpty,
+      Self::Equals(v) => Self::Equals(v.clone()),
+      Self::GreaterThan(v) => Self::GreaterThan(v.clone()),
+      Self::LessThan(v) => Self::LessThan(v.clone()),
+      Self::Matches(cp) => Self::Matches(cp.clone()),
+      Self::Custom(f) => Self::Custom(Arc::clone(f)),
+    }
+  }
+}
+
+impl<T: ?Sized + ToOwned> Debug for Condition<T>
+where
+  T::Owned: Debug,
+{
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
       Self::IsEmpty => write!(f, "IsEmpty"),
@@ -189,7 +216,10 @@ impl<T: Debug> Debug for Condition<T> {
   }
 }
 
-impl<T: PartialEq> PartialEq for Condition<T> {
+impl<T: ?Sized + ToOwned> PartialEq for Condition<T>
+where
+  T::Owned: PartialEq,
+{
   fn eq(&self, other: &Self) -> bool {
     match (self, other) {
       (Self::IsEmpty, Self::IsEmpty) => true,
@@ -209,7 +239,7 @@ impl<T: PartialEq> PartialEq for Condition<T> {
 // Condition Evaluation
 // ============================================================================
 
-impl<T: PartialEq + PartialOrd> Condition<T> {
+impl<T: ?Sized + ToOwned + PartialEq + PartialOrd> Condition<T> {
   /// Evaluates the condition against a value.
   ///
   /// Returns `true` if the condition is satisfied.
@@ -220,9 +250,9 @@ impl<T: PartialEq + PartialOrd> Condition<T> {
     match self {
       Condition::IsEmpty => value.is_empty(),
       Condition::IsNotEmpty => !value.is_empty(),
-      Condition::Equals(expected) => value == expected,
-      Condition::GreaterThan(threshold) => value > threshold,
-      Condition::LessThan(threshold) => value < threshold,
+      Condition::Equals(expected) => value == expected.borrow(),
+      Condition::GreaterThan(threshold) => value > threshold.borrow(),
+      Condition::LessThan(threshold) => value < threshold.borrow(),
       Condition::Matches(_cp) => {
         // For Matches, we need string conversion - handled in specialized impl
         false
@@ -232,16 +262,9 @@ impl<T: PartialEq + PartialOrd> Condition<T> {
   }
 }
 
-impl Condition<String> {
+impl Condition<str> {
   /// Evaluates the condition against a string value, with regex support for `Matches`.
   pub fn evaluate_str(&self, value: &str) -> bool {
-    self.evaluate_str_arg(StrArg::Str(value))
-  }
-
-  /// Like [`evaluate_str`](Self::evaluate_str), but lets a `Custom` condition
-  /// borrow the caller's `String` instead of copying the value.
-  pub(crate) fn evaluate_str_arg(&self, arg: StrArg<'_>) -> bool {
-    let value = arg.as_str();
     match self {
       Condition::IsEmpty => value.trim().is_empty(),
       Condition::IsNotEmpty => !value.trim().is_empty(),
@@ -249,7 +272,7 @@ impl Condition<String> {
       Condition::GreaterThan(threshold) => value > threshold.as_str(),
       Condition::LessThan(threshold) => value < threshold.as_str(),
       Condition::Matches(cp) => cp.0.is_match(value),
-      Condition::Custom(f) => f(&arg.to_string_ref()),
+      Condition::Custom(f) => f(value),
     }
   }
 }
@@ -267,16 +290,23 @@ impl Condition<String> {
 ///
 /// # Type Parameter
 ///
-/// - `T`: The type of value being validated
+/// - `T`: The borrowed form of the value being validated: `str` for strings,
+///   or the type itself for `Clone` types such as `i32`. Operands (`Min`,
+///   `Equals`, ...) are stored in the owned form, `T::Owned` (`String` for
+///   `str`), while custom functions and message providers receive `&T`.
 ///
 /// # Serialization
 ///
 /// Most variants are serializable. The `Custom` and `Ref` variants are skipped
 /// during serialization as they contain non-serializable data (closures or
 /// runtime-resolved references).
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(tag = "type", content = "config", rename_all = "lowercase")]
-pub enum Rule<T> {
+#[serde(bound(
+  serialize = "T::Owned: Serialize",
+  deserialize = "T::Owned: Deserialize<'de>"
+))]
+pub enum Rule<T: ?Sized + ToOwned> {
   // ---- Presence ----
   /// Value must be present (non-empty)
   Required,
@@ -319,28 +349,28 @@ pub enum Rule<T> {
 
   // ---- Numeric Rules ----
   /// Minimum value constraint
-  Min(T),
+  Min(T::Owned),
 
   /// Maximum value constraint
-  Max(T),
+  Max(T::Owned),
 
   /// Range constraint (inclusive)
   Range {
     /// Minimum value (inclusive)
-    min: T,
+    min: T::Owned,
     /// Maximum value (inclusive)
-    max: T,
+    max: T::Owned,
   },
 
   /// Step constraint (value must be divisible by step)
-  Step(T),
+  Step(T::Owned),
 
   // ---- Comparison ----
   /// Value must equal the specified value
-  Equals(T),
+  Equals(T::Owned),
 
   /// Value must be one of the specified values
-  OneOf(Vec<T>),
+  OneOf(Vec<T::Owned>),
 
   // ---- Composite Rules (Tree Structure) ----
   /// All rules must pass (AND logic)
@@ -395,7 +425,66 @@ pub enum Rule<T> {
   },
 }
 
-impl<T: Debug> Debug for Rule<T> {
+impl<T: ?Sized + ToOwned> Clone for Rule<T>
+where
+  T::Owned: Clone,
+{
+  fn clone(&self) -> Self {
+    match self {
+      Self::Required => Self::Required,
+      Self::MinLength(n) => Self::MinLength(*n),
+      Self::MaxLength(n) => Self::MaxLength(*n),
+      Self::ExactLength(n) => Self::ExactLength(*n),
+      Self::Pattern(cp) => Self::Pattern(cp.clone()),
+      Self::Email(opts) => Self::Email(opts.clone()),
+      Self::Url(opts) => Self::Url(opts.clone()),
+      Self::Uri(opts) => Self::Uri(opts.clone()),
+      Self::Ip(opts) => Self::Ip(opts.clone()),
+      Self::Hostname(opts) => Self::Hostname(opts.clone()),
+      Self::Date(opts) => Self::Date(opts.clone()),
+      Self::DateRange(opts) => Self::DateRange(opts.clone()),
+      Self::Min(v) => Self::Min(v.clone()),
+      Self::Max(v) => Self::Max(v.clone()),
+      Self::Range { min, max } => Self::Range {
+        min: min.clone(),
+        max: max.clone(),
+      },
+      Self::Step(v) => Self::Step(v.clone()),
+      Self::Equals(v) => Self::Equals(v.clone()),
+      Self::OneOf(vs) => Self::OneOf(vs.clone()),
+      Self::All(rules) => Self::All(rules.clone()),
+      Self::Any(rules) => Self::Any(rules.clone()),
+      Self::Not(rule) => Self::Not(rule.clone()),
+      Self::When {
+        condition,
+        then_rule,
+        else_rule,
+      } => Self::When {
+        condition: condition.clone(),
+        then_rule: then_rule.clone(),
+        else_rule: else_rule.clone(),
+      },
+      Self::Custom(f) => Self::Custom(Arc::clone(f)),
+      #[cfg(feature = "async")]
+      Self::CustomAsync(f) => Self::CustomAsync(Arc::clone(f)),
+      Self::Ref(name) => Self::Ref(name.clone()),
+      Self::WithMessage {
+        rule,
+        message,
+        locale,
+      } => Self::WithMessage {
+        rule: rule.clone(),
+        message: message.clone(),
+        locale: locale.clone(),
+      },
+    }
+  }
+}
+
+impl<T: ?Sized + ToOwned> Debug for Rule<T>
+where
+  T::Owned: Debug,
+{
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
       Self::Required => write!(f, "Required"),
@@ -451,7 +540,10 @@ impl<T: Debug> Debug for Rule<T> {
   }
 }
 
-impl<T: PartialEq> PartialEq for Rule<T> {
+impl<T: ?Sized + ToOwned> PartialEq for Rule<T>
+where
+  T::Owned: PartialEq,
+{
   fn eq(&self, other: &Self) -> bool {
     match (self, other) {
       (Self::Required, Self::Required) => true,
@@ -514,7 +606,7 @@ impl<T: PartialEq> PartialEq for Rule<T> {
 // Rule Combinators
 // ============================================================================
 
-impl<T> Rule<T> {
+impl<T: ?Sized + ToOwned> Rule<T> {
   /// Returns `true` if this rule requires a value to be present.
   ///
   /// This is used by `validate_option*` methods to determine if `None` should fail.
@@ -537,7 +629,7 @@ impl<T> Rule<T> {
   /// ```rust
   /// use walrs_validation::rule::Rule;
   ///
-  /// let rule = Rule::<String>::MinLength(3).and(Rule::MaxLength(10));
+  /// let rule = Rule::<str>::MinLength(3).and(Rule::MaxLength(10));
   /// ```
   pub fn and(self, other: Rule<T>) -> Rule<T> {
     match self {
@@ -558,7 +650,7 @@ impl<T> Rule<T> {
   /// ```rust
   /// use walrs_validation::rule::Rule;
   ///
-  /// let rule = Rule::<String>::Email(Default::default()).or(Rule::Url(Default::default()));
+  /// let rule = Rule::<str>::Email(Default::default()).or(Rule::Url(Default::default()));
   /// ```
   pub fn or(self, other: Rule<T>) -> Rule<T> {
     match self {
@@ -579,7 +671,7 @@ impl<T> Rule<T> {
   /// ```rust
   /// use walrs_validation::rule::Rule;
   ///
-  /// let not_empty = Rule::<String>::MinLength(1);
+  /// let not_empty = Rule::<str>::MinLength(1);
   /// let is_empty = not_empty.not();
   /// ```
   #[allow(clippy::should_implement_trait)]
@@ -596,7 +688,7 @@ impl<T> Rule<T> {
   /// ```rust
   /// use walrs_validation::rule::{Rule, Condition};
   ///
-  /// let rule = Rule::<String>::MinLength(8)
+  /// let rule = Rule::<str>::MinLength(8)
   ///     .when(Condition::IsNotEmpty);
   /// ```
   pub fn when(self, condition: Condition<T>) -> Rule<T> {
@@ -658,7 +750,7 @@ impl<T> Rule<T> {
   /// use walrs_validation::rule::Rule;
   /// use walrs_validation::{Violation, ViolationType};
   ///
-  /// let check_unique = Rule::<String>::custom_async(Arc::new(|value: &String| {
+  /// let check_unique = Rule::<str>::custom_async(Arc::new(|value: &str| {
   ///     let value = value.clone();
   ///     Box::pin(async move {
   ///         // Simulate an async database lookup
@@ -684,7 +776,7 @@ impl<T> Rule<T> {
   /// ```rust
   /// use walrs_validation::rule::Rule;
   ///
-  /// let rule = Rule::<String>::rule_ref("password_strength");
+  /// let rule = Rule::<str>::rule_ref("password_strength");
   /// ```
   pub fn rule_ref(name: impl Into<String>) -> Rule<T> {
     Rule::Ref(name.into())
@@ -700,7 +792,7 @@ impl<T> Rule<T> {
   /// ```rust
   /// use walrs_validation::rule::Rule;
   ///
-  /// let rule = Rule::<String>::MinLength(8)
+  /// let rule = Rule::<str>::MinLength(8)
   ///     .with_message("Password must be at least 8 characters.");
   /// ```
   pub fn with_message(self, msg: impl Into<String>) -> Rule<T> {
@@ -725,7 +817,7 @@ impl<T> Rule<T> {
   /// let rule = Rule::<i32>::Min(0)
   ///     .with_message_provider(|ctx| format!("Value {} must be non-negative.", ctx.value), None);
   ///
-  /// let rule_es = Rule::<String>::MinLength(3)
+  /// let rule_es = Rule::<str>::MinLength(3)
   ///     .with_message_provider(|ctx| {
   ///         match ctx.locale {
   ///             Some("es") => format!("Mínimo 3 caracteres"),
@@ -755,7 +847,7 @@ impl<T> Rule<T> {
   /// ```rust
   /// use walrs_validation::rule::Rule;
   ///
-  /// let rule = Rule::<String>::MinLength(3)
+  /// let rule = Rule::<str>::MinLength(3)
   ///     .with_message_provider(|ctx| {
   ///         match ctx.locale {
   ///             Some("es") => format!("Mínimo 3 caracteres"),
@@ -785,7 +877,7 @@ impl<T> Rule<T> {
 // Rule Constructors (Convenience Methods)
 // ============================================================================
 
-impl<T> Rule<T> {
+impl<T: ?Sized + ToOwned> Rule<T> {
   /// Creates a `Required` rule.
   pub fn required() -> Rule<T> {
     Rule::Required
@@ -815,7 +907,7 @@ impl<T> Rule<T> {
   /// ```rust
   /// use walrs_validation::rule::Rule;
   ///
-  /// let rule = Rule::<String>::pattern(r"^\d+$").unwrap();
+  /// let rule = Rule::<str>::pattern(r"^\d+$").unwrap();
   /// ```
   pub fn pattern(pattern: impl AsRef<str>) -> Result<Rule<T>, regex::Error> {
     CompiledPattern::try_from(pattern.as_ref()).map(Rule::Pattern)
@@ -857,32 +949,32 @@ impl<T> Rule<T> {
   }
 
   /// Creates a `Min` rule.
-  pub fn min(value: T) -> Rule<T> {
+  pub fn min(value: T::Owned) -> Rule<T> {
     Rule::Min(value)
   }
 
   /// Creates a `Max` rule.
-  pub fn max(value: T) -> Rule<T> {
+  pub fn max(value: T::Owned) -> Rule<T> {
     Rule::Max(value)
   }
 
   /// Creates a `Range` rule.
-  pub fn range(min: T, max: T) -> Rule<T> {
+  pub fn range(min: T::Owned, max: T::Owned) -> Rule<T> {
     Rule::Range { min, max }
   }
 
   /// Creates a `Step` rule.
-  pub fn step(value: T) -> Rule<T> {
+  pub fn step(value: T::Owned) -> Rule<T> {
     Rule::Step(value)
   }
 
   /// Creates an `Equals` rule.
-  pub fn equals(value: T) -> Rule<T> {
+  pub fn equals(value: T::Owned) -> Rule<T> {
     Rule::Equals(value)
   }
 
   /// Creates a `OneOf` rule.
-  pub fn one_of(values: Vec<T>) -> Rule<T> {
+  pub fn one_of(values: Vec<T::Owned>) -> Rule<T> {
     Rule::OneOf(values)
   }
 
@@ -897,7 +989,7 @@ impl<T> Rule<T> {
   }
 }
 
-// Rule<String> implementation moved to rule_impls/string.rs
+// Rule<str> implementation moved to rule_impls/string.rs
 
 // Rule<Numeric> implementation moved to rule_impls/steppable.rs
 
@@ -925,8 +1017,8 @@ mod tests {
 
   #[test]
   fn test_rule_and_combinator() {
-    let rule1 = Rule::<String>::MinLength(3);
-    let rule2 = Rule::<String>::MaxLength(10);
+    let rule1 = Rule::<str>::MinLength(3);
+    let rule2 = Rule::<str>::MaxLength(10);
     let combined = rule1.and(rule2);
 
     match combined {
@@ -941,9 +1033,9 @@ mod tests {
 
   #[test]
   fn test_rule_and_combinator_flattens() {
-    let rule1 = Rule::<String>::MinLength(3);
-    let rule2 = Rule::<String>::MaxLength(10);
-    let rule3 = Rule::<String>::pattern(r"^\w+$").unwrap();
+    let rule1 = Rule::<str>::MinLength(3);
+    let rule2 = Rule::<str>::MaxLength(10);
+    let rule3 = Rule::<str>::pattern(r"^\w+$").unwrap();
 
     let combined = rule1.and(rule2).and(rule3);
 
@@ -957,8 +1049,8 @@ mod tests {
 
   #[test]
   fn test_rule_or_combinator() {
-    let rule1 = Rule::<String>::Email(Default::default());
-    let rule2 = Rule::<String>::Url(Default::default());
+    let rule1 = Rule::<str>::Email(Default::default());
+    let rule2 = Rule::<str>::Url(Default::default());
     let combined = rule1.or(rule2);
 
     match combined {
@@ -971,7 +1063,7 @@ mod tests {
 
   #[test]
   fn test_rule_not_combinator() {
-    let rule = Rule::<String>::MinLength(1);
+    let rule = Rule::<str>::MinLength(1);
     let negated = rule.not();
 
     match negated {
@@ -984,7 +1076,7 @@ mod tests {
 
   #[test]
   fn test_rule_when_combinator() {
-    let rule = Rule::<String>::MinLength(8).when(Condition::IsNotEmpty);
+    let rule = Rule::<str>::MinLength(8).when(Condition::IsNotEmpty);
 
     match rule {
       Rule::When {
@@ -1002,9 +1094,9 @@ mod tests {
 
   #[test]
   fn test_rule_equality() {
-    assert_eq!(Rule::<String>::Required, Rule::Required);
-    assert_eq!(Rule::<String>::MinLength(5), Rule::MinLength(5));
-    assert_ne!(Rule::<String>::MinLength(5), Rule::MinLength(10));
+    assert_eq!(Rule::<str>::Required, Rule::Required);
+    assert_eq!(Rule::<str>::MinLength(5), Rule::MinLength(5));
+    assert_ne!(Rule::<str>::MinLength(5), Rule::MinLength(10));
     assert_eq!(Rule::<i32>::Min(0), Rule::Min(0));
     assert_eq!(
       Rule::<i32>::Range { min: 0, max: 100 },
@@ -1014,7 +1106,7 @@ mod tests {
 
   #[test]
   fn test_rule_debug() {
-    let rule = Rule::<String>::MinLength(5);
+    let rule = Rule::<str>::MinLength(5);
     let debug_str = format!("{:?}", rule);
     assert!(debug_str.contains("MinLength"));
     assert!(debug_str.contains("5"));
@@ -1022,7 +1114,7 @@ mod tests {
 
   #[test]
   fn test_condition_equality() {
-    assert_eq!(Condition::<String>::IsEmpty, Condition::IsEmpty);
+    assert_eq!(Condition::<str>::IsEmpty, Condition::IsEmpty);
     assert_eq!(Condition::<i32>::Equals(5), Condition::Equals(5));
     assert_ne!(Condition::<i32>::Equals(5), Condition::Equals(10));
   }
@@ -1043,22 +1135,22 @@ mod tests {
   #[test]
   #[cfg(feature = "serde_json_bridge")]
   fn test_complex_rule_serialization() {
-    let rule = Rule::<String>::All(vec![
+    let rule = Rule::<str>::All(vec![
       Rule::Required,
       Rule::MinLength(3),
       Rule::MaxLength(50),
     ]);
 
     let json = serde_json::to_string(&rule).unwrap();
-    let deserialized: Rule<String> = serde_json::from_str(&json).unwrap();
+    let deserialized: Rule<str> = serde_json::from_str(&json).unwrap();
     assert_eq!(rule, deserialized);
   }
 
   #[test]
   fn test_convenience_constructors() {
-    assert_eq!(Rule::<String>::required(), Rule::Required);
-    assert_eq!(Rule::<String>::min_length(5), Rule::MinLength(5));
-    assert_eq!(Rule::<String>::max_length(10), Rule::MaxLength(10));
+    assert_eq!(Rule::<str>::required(), Rule::Required);
+    assert_eq!(Rule::<str>::min_length(5), Rule::MinLength(5));
+    assert_eq!(Rule::<str>::max_length(10), Rule::MaxLength(10));
     assert_eq!(Rule::<i32>::min(0), Rule::Min(0));
     assert_eq!(Rule::<i32>::max(100), Rule::Max(100));
     assert_eq!(Rule::<i32>::range(0, 100), Rule::Range { min: 0, max: 100 });
@@ -1070,7 +1162,7 @@ mod tests {
 
   #[test]
   fn test_rule_with_message_static() {
-    let rule = Rule::<String>::MinLength(8).with_message("Password too short.");
+    let rule = Rule::<str>::MinLength(8).with_message("Password too short.");
 
     match rule {
       Rule::WithMessage {
@@ -1111,9 +1203,9 @@ mod tests {
 
   #[test]
   fn test_rule_with_message_equality() {
-    let a = Rule::<String>::MinLength(5).with_message("error.");
-    let b = Rule::<String>::MinLength(5).with_message("error.");
-    let c = Rule::<String>::MinLength(5).with_message("different.");
+    let a = Rule::<str>::MinLength(5).with_message("error.");
+    let b = Rule::<str>::MinLength(5).with_message("error.");
+    let c = Rule::<str>::MinLength(5).with_message("different.");
 
     assert_eq!(a, b);
     assert_ne!(a, c);
@@ -1121,7 +1213,7 @@ mod tests {
 
   #[test]
   fn test_rule_with_message_debug() {
-    let rule = Rule::<String>::Required.with_message("Field is required.");
+    let rule = Rule::<str>::Required.with_message("Field is required.");
     let debug_str = format!("{:?}", rule);
 
     assert!(debug_str.contains("WithMessage"));
@@ -1132,7 +1224,7 @@ mod tests {
   #[test]
   fn test_rule_with_message_chained() {
     // You can chain with_message after combinators
-    let rule = Rule::<String>::MinLength(3)
+    let rule = Rule::<str>::MinLength(3)
       .and(Rule::MaxLength(10))
       .with_message("Length must be between 3 and 10.");
 
@@ -1147,7 +1239,7 @@ mod tests {
           _ => panic!("Expected Rule::All inside WithMessage"),
         }
         assert_eq!(
-          message.as_ref().unwrap().resolve(&"".to_string(), None),
+          message.as_ref().unwrap().resolve("", None),
           "Length must be between 3 and 10."
         );
         assert_eq!(locale, None);
@@ -1168,8 +1260,8 @@ mod tests {
   // ==========================================================================
   #[test]
   fn test_e2e_only_rule_and_validators() {
-    let slug = Rule::<String>::pattern(r"(?i)^[\w\-]{1,108}$").unwrap();
-    let screen_name = Rule::<String>::pattern(r"(?i)^[a-z][\w\-]{7,55}$").unwrap();
+    let slug = Rule::<str>::pattern(r"(?i)^[\w\-]{1,108}$").unwrap();
+    let screen_name = Rule::<str>::pattern(r"(?i)^[a-z][\w\-]{7,55}$").unwrap();
     let numeric_id = Rule::<usize>::Range {
       min: 1,
       max: usize::MAX,

@@ -41,7 +41,7 @@
 //! use walrs_validation::{Rule, Validate, ValidateRef};
 //!
 //! // Length validation using Rule
-//! let length_rule = Rule::<String>::MinLength(3).and(Rule::MaxLength(20));
+//! let length_rule = Rule::<str>::MinLength(3).and(Rule::MaxLength(20));
 //!
 //! assert!(length_rule.validate_ref("hello").is_ok());
 //! assert!(length_rule.validate_ref("hi").is_err());
@@ -55,7 +55,8 @@
 //!
 //! ## `Option<T>` Validation
 //!
-//! `Rule<T>` implements `Validate<Option<T>>` and `ValidateRef<Option<T>>`,
+//! `Rule<T>` implements `Validate<Option<T>>` and `ValidateRef<Option<T>>`
+//! (`Rule<str>` does so for `Option<String>`),
 //! allowing direct validation of optional values:
 //!
 //! - `None` with `Rule::Required` → `Err(Violation::value_missing())`
@@ -65,7 +66,7 @@
 //! ```rust
 //! use walrs_validation::{Rule, Validate, ValidateRef};
 //!
-//! let rule = Rule::<String>::Required.and(Rule::MinLength(3));
+//! let rule = Rule::<str>::Required.and(Rule::MinLength(3));
 //!
 //! // None fails because the rule includes Required
 //! assert!(rule.validate(None::<String>).is_err());

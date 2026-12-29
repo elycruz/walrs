@@ -10,7 +10,7 @@ fn main() {
   // -------------------------------------------------------------------------
   // Rule::Custom — closure-based validation
   // -------------------------------------------------------------------------
-  let no_spaces_rule = Rule::<String>::custom(Arc::new(|value: &String| {
+  let no_spaces_rule = Rule::<str>::custom(Arc::new(|value: &str| {
     if value.contains(' ') {
       Err(Violation::new(
         ViolationType::PatternMismatch,
@@ -61,7 +61,7 @@ fn main() {
   // -------------------------------------------------------------------------
   // `.with_message()` on composed rules
   // -------------------------------------------------------------------------
-  let password_rule = Rule::<String>::MinLength(8)
+  let password_rule = Rule::<str>::MinLength(8)
     .and(Rule::MaxLength(64))
     .with_message("Password must be between 8 and 64 characters.");
 
@@ -77,8 +77,8 @@ fn main() {
   // -------------------------------------------------------------------------
   // `.with_message_provider()` — dynamic message based on value
   // -------------------------------------------------------------------------
-  let len_rule = Rule::<String>::MinLength(5).with_message_provider(
-    |ctx: &walrs_validation::MessageContext<String>| {
+  let len_rule = Rule::<str>::MinLength(5).with_message_provider(
+    |ctx: &walrs_validation::MessageContext<str>| {
       format!(
         "\"{}\" is too short — needs at least 5 characters, got {}.",
         ctx.value,
@@ -99,7 +99,7 @@ fn main() {
   // -------------------------------------------------------------------------
   // `.with_locale()` — associate a locale with a rule
   // -------------------------------------------------------------------------
-  let localized_rule = Rule::<String>::Required
+  let localized_rule = Rule::<str>::Required
     .with_message("Este campo es obligatorio.")
     .with_locale("es");
 

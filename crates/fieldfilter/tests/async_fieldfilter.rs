@@ -28,7 +28,7 @@ async fn string_field_validate_ref_async_fails() {
 
 #[tokio::test]
 async fn string_field_with_custom_async_rule() {
-  let rule = Rule::<String>::custom_async(Arc::new(|value: &String| {
+  let rule = Rule::<str>::custom_async(Arc::new(|value: &str| {
     Box::pin(async move {
       if value == "forbidden" {
         Err(Violation::new(
@@ -51,7 +51,7 @@ async fn string_field_with_custom_async_rule() {
 
 #[tokio::test]
 async fn string_field_sanitize_async() {
-  let rule = Rule::<String>::custom_async(Arc::new(|value: &String| {
+  let rule = Rule::<str>::custom_async(Arc::new(|value: &str| {
     Box::pin(async move {
       if value.contains("bad") {
         Err(Violation::new(ViolationType::CustomError, "contains bad"))

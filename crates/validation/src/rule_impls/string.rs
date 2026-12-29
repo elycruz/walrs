@@ -4,7 +4,6 @@ use crate::options::{
 };
 use crate::rule::{Rule, RuleResult};
 use crate::traits::{Validate, ValidateRef};
-use std::borrow::Cow;
 
 // ============================================================================
 // URI / IP Validation Helpers
@@ -382,48 +381,17 @@ fn validate_date_range_str_dispatch(_value: &str, _opts: &DateRangeOptions) -> R
   ))
 }
 
-/// A string value under validation that remembers whether the caller already
-/// holds a `String`.
-///
-/// Custom functions and message providers on `Rule<String>` take `&String`.
-/// Carrying the caller's `&String` through lets them run without copying.
-#[derive(Clone, Copy)]
-pub(crate) enum StrArg<'a> {
-  Str(&'a str),
-  String(&'a String),
-}
-
-impl<'a> StrArg<'a> {
-  pub(crate) fn as_str(self) -> &'a str {
-    match self {
-      StrArg::Str(s) => s,
-      StrArg::String(s) => s.as_str(),
-    }
-  }
-
-  /// Borrows the caller's `String` when there is one; otherwise copies the `&str`.
-  // `Cow<String>` on purpose: custom functions take `&String`, not `&str`.
-  #[allow(clippy::owned_cow)]
-  pub(crate) fn to_string_ref(self) -> Cow<'a, String> {
-    match self {
-      StrArg::Str(s) => Cow::Owned(s.to_string()),
-      StrArg::String(s) => Cow::Borrowed(s),
-    }
-  }
-}
-
-impl Rule<String> {
+impl Rule<str> {
   /// Validates a string value against this rule.
   pub(crate) fn validate_str(&self, value: &str) -> RuleResult {
-    self.validate_str_inner(StrArg::Str(value), None)
+    self.validate_str_inner(value, None)
   }
 
   /// Internal validation with inherited locale from an outer `WithMessage`.
   ///
   /// The `inherited_locale` is passed down through the rule tree so that
   /// inner `WithMessage` nodes can use it when their own locale is `None`.
-  fn validate_str_inner(&self, arg: StrArg<'_>, inherited_locale: Option<&str>) -> RuleResult {
-    let value = arg.as_str();
+  fn validate_str_inner(&self, value: &str, inherited_locale: Option<&str>) -> RuleResult {
     match self {
       Rule::Required => {
         if value.trim().is_empty() {
@@ -486,7 +454,7 @@ impl Rule<String> {
       }
       Rule::All(rules) => {
         for rule in rules {
-          rule.validate_str_inner(arg, inherited_locale)?;
+          rule.validate_str_inner(value, inherited_locale)?;
         }
         Ok(())
       }
@@ -496,14 +464,14 @@ impl Rule<String> {
         }
         let mut last_err = None;
         for rule in rules {
-          match rule.validate_str_inner(arg, inherited_locale) {
+          match rule.validate_str_inner(value, inherited_locale) {
             Ok(()) => return Ok(()),
             Err(e) => last_err = Some(e),
           }
         }
         Err(last_err.unwrap())
       }
-      Rule::Not(inner) => match inner.validate_str_inner(arg, inherited_locale) {
+      Rule::Not(inner) => match inner.validate_str_inner(value, inherited_locale) {
         Ok(()) => Err(Violation::negation_failed()),
         Err(_) => Ok(()),
       },
@@ -512,17 +480,17 @@ impl Rule<String> {
         then_rule,
         else_rule,
       } => {
-        let should_apply = condition.evaluate_str_arg(arg);
+        let should_apply = condition.evaluate_str(value);
         if should_apply {
-          then_rule.validate_str_inner(arg, inherited_locale)
+          then_rule.validate_str_inner(value, inherited_locale)
         } else {
           match else_rule {
-            Some(rule) => rule.validate_str_inner(arg, inherited_locale),
+            Some(rule) => rule.validate_str_inner(value, inherited_locale),
             None => Ok(()),
           }
         }
       }
-      Rule::Custom(f) => f(&arg.to_string_ref()),
+      Rule::Custom(f) => f(value),
       #[cfg(feature = "async")]
       Rule::CustomAsync(_) => Ok(()),
       Rule::Ref(name) => Err(Violation::unresolved_ref(name)),
@@ -533,11 +501,8 @@ impl Rule<String> {
       } => {
         let eff = locale.as_deref().or(inherited_locale);
         match message {
-          Some(msg) => match rule.validate_str_inner(arg, eff) {
-            Ok(()) => Ok(()),
-            err => msg.wrap_result(err, &arg.to_string_ref(), eff),
-          },
-          None => rule.validate_str_inner(arg, eff),
+          Some(msg) => msg.wrap_result(rule.validate_str_inner(value, eff), value, eff),
+          None => rule.validate_str_inner(value, eff),
         }
       }
       // Numeric rules don't apply to strings - pass through
@@ -550,7 +515,7 @@ impl Rule<String> {
   /// Returns `Ok(())` if validation passes, or `Err(Violations)` with all failures.
   pub(crate) fn validate_str_all(&self, value: &str) -> Result<(), crate::Violations> {
     let mut violations = crate::Violations::default();
-    self.collect_violations_str(StrArg::Str(value), None, &mut violations);
+    self.collect_violations_str(value, None, &mut violations);
     if violations.is_empty() {
       Ok(())
     } else {
@@ -584,14 +549,14 @@ impl Rule<String> {
   /// Helper to collect all violations recursively.
   fn collect_violations_str(
     &self,
-    arg: StrArg<'_>,
+    value: &str,
     inherited_locale: Option<&str>,
     violations: &mut crate::Violations,
   ) {
     match self {
       Rule::All(rules) => {
         for rule in rules {
-          rule.collect_violations_str(arg, inherited_locale, violations);
+          rule.collect_violations_str(value, inherited_locale, violations);
         }
       }
       Rule::Any(rules) => {
@@ -600,7 +565,7 @@ impl Rule<String> {
         let mut any_passed = false;
         for rule in rules {
           let mut rule_violations = crate::Violations::default();
-          rule.collect_violations_str(arg, inherited_locale, &mut rule_violations);
+          rule.collect_violations_str(value, inherited_locale, &mut rule_violations);
           if rule_violations.is_empty() {
             any_passed = true;
             break;
@@ -616,11 +581,11 @@ impl Rule<String> {
         then_rule,
         else_rule,
       } => {
-        let should_apply = condition.evaluate_str_arg(arg);
+        let should_apply = condition.evaluate_str(value);
         if should_apply {
-          then_rule.collect_violations_str(arg, inherited_locale, violations);
+          then_rule.collect_violations_str(value, inherited_locale, violations);
         } else if let Some(rule) = else_rule {
-          rule.collect_violations_str(arg, inherited_locale, violations);
+          rule.collect_violations_str(value, inherited_locale, violations);
         }
       }
       Rule::WithMessage {
@@ -632,16 +597,14 @@ impl Rule<String> {
         match message {
           Some(msg) => {
             let mut inner_violations = crate::Violations::default();
-            rule.collect_violations_str(arg, eff, &mut inner_violations);
-            if !inner_violations.is_empty() {
-              msg.wrap_violations(inner_violations, &arg.to_string_ref(), eff, violations);
-            }
+            rule.collect_violations_str(value, eff, &mut inner_violations);
+            msg.wrap_violations(inner_violations, value, eff, violations);
           }
-          None => rule.collect_violations_str(arg, eff, violations),
+          None => rule.collect_violations_str(value, eff, violations),
         }
       }
       _ => {
-        if let Err(v) = self.validate_str_inner(arg, inherited_locale) {
+        if let Err(v) = self.validate_str_inner(value, inherited_locale) {
           violations.push(v);
         }
       }
@@ -649,21 +612,20 @@ impl Rule<String> {
   }
 }
 
-impl ValidateRef<str> for Rule<String> {
+impl ValidateRef<str> for Rule<str> {
   fn validate_ref(&self, value: &str) -> crate::ValidatorResult {
     Rule::validate_str(self, value)
   }
 }
 
-/// Validates an owned `String` by reference. Unlike the `&str` entry point,
-/// custom functions and message providers receive `value` itself, with no copy.
-impl ValidateRef<String> for Rule<String> {
+/// Convenience so `rule.validate_ref(&owned_string)` compiles; same as the `&str` entry point.
+impl ValidateRef<String> for Rule<str> {
   fn validate_ref(&self, value: &String) -> crate::ValidatorResult {
-    self.validate_str_inner(StrArg::String(value), None)
+    self.validate_str_inner(value, None)
   }
 }
 
-impl Validate<Option<String>> for Rule<String> {
+impl Validate<Option<String>> for Rule<str> {
   fn validate(&self, value: Option<String>) -> crate::ValidatorResult {
     match value {
       None if self.requires_value() => Err(Violation::value_missing()),
@@ -673,7 +635,7 @@ impl Validate<Option<String>> for Rule<String> {
   }
 }
 
-impl ValidateRef<Option<String>> for Rule<String> {
+impl ValidateRef<Option<String>> for Rule<str> {
   fn validate_ref(&self, value: &Option<String>) -> crate::ValidatorResult {
     match value {
       None if self.requires_value() => Err(Violation::value_missing()),
@@ -688,30 +650,30 @@ impl ValidateRef<Option<String>> for Rule<String> {
 // ============================================================================
 
 #[cfg(feature = "async")]
-impl Rule<String> {
+impl Rule<str> {
   /// Validates a string value asynchronously.
   ///
   /// Runs all rules: sync rules execute inline, `CustomAsync` rules are awaited.
   pub(crate) async fn validate_str_async(&self, value: &str) -> RuleResult {
-    self
-      .validate_str_async_inner(StrArg::Str(value), None)
-      .await
+    self.validate_str_async_inner(value, None).await
   }
 
   /// Internal async validation with inherited locale.
   /// Handles both sync and async rules in a single traversal.
   fn validate_str_async_inner<'a>(
     &'a self,
-    arg: StrArg<'a>,
+    value: &'a str,
     inherited_locale: Option<&'a str>,
   ) -> std::pin::Pin<Box<dyn std::future::Future<Output = RuleResult> + Send + 'a>> {
     Box::pin(async move {
       match self {
-        Rule::CustomAsync(f) => f(&arg.to_string_ref()).await,
+        Rule::CustomAsync(f) => f(value).await,
 
         Rule::All(rules) => {
           for rule in rules {
-            rule.validate_str_async_inner(arg, inherited_locale).await?;
+            rule
+              .validate_str_async_inner(value, inherited_locale)
+              .await?;
           }
           Ok(())
         }
@@ -721,14 +683,17 @@ impl Rule<String> {
           }
           let mut last_err = None;
           for rule in rules {
-            match rule.validate_str_async_inner(arg, inherited_locale).await {
+            match rule.validate_str_async_inner(value, inherited_locale).await {
               Ok(()) => return Ok(()),
               Err(e) => last_err = Some(e),
             }
           }
           Err(last_err.unwrap())
         }
-        Rule::Not(inner) => match inner.validate_str_async_inner(arg, inherited_locale).await {
+        Rule::Not(inner) => match inner
+          .validate_str_async_inner(value, inherited_locale)
+          .await
+        {
           Ok(()) => Err(Violation::negation_failed()),
           Err(_) => Ok(()),
         },
@@ -737,13 +702,13 @@ impl Rule<String> {
           then_rule,
           else_rule,
         } => {
-          if condition.evaluate_str_arg(arg) {
+          if condition.evaluate_str(value) {
             then_rule
-              .validate_str_async_inner(arg, inherited_locale)
+              .validate_str_async_inner(value, inherited_locale)
               .await
           } else {
             match else_rule {
-              Some(rule) => rule.validate_str_async_inner(arg, inherited_locale).await,
+              Some(rule) => rule.validate_str_async_inner(value, inherited_locale).await,
               None => Ok(()),
             }
           }
@@ -755,57 +720,53 @@ impl Rule<String> {
         } => {
           let eff = locale.as_deref().or(inherited_locale);
           match message {
-            Some(msg) => match rule.validate_str_async_inner(arg, eff).await {
-              Ok(()) => Ok(()),
-              err => msg.wrap_result(err, &arg.to_string_ref(), eff),
-            },
-            None => rule.validate_str_async_inner(arg, eff).await,
+            Some(msg) => {
+              msg.wrap_result(rule.validate_str_async_inner(value, eff).await, value, eff)
+            }
+            None => rule.validate_str_async_inner(value, eff).await,
           }
         }
 
         // All sync rules — delegate to sync validation
-        other => other.validate_str_inner(arg, inherited_locale),
+        other => other.validate_str_inner(value, inherited_locale),
       }
     })
   }
 }
 
 #[cfg(feature = "async")]
-impl crate::ValidateRefAsync<str> for Rule<String> {
+impl crate::ValidateRefAsync<str> for Rule<str> {
   async fn validate_ref_async(&self, value: &str) -> crate::ValidatorResult {
     self.validate_str_async(value).await
   }
 }
 
-/// Async counterpart of `ValidateRef<String>`: custom functions and message
-/// providers receive `value` itself, with no copy.
+/// Async counterpart of `ValidateRef<String>`.
 #[cfg(feature = "async")]
-impl crate::ValidateRefAsync<String> for Rule<String> {
+impl crate::ValidateRefAsync<String> for Rule<str> {
   async fn validate_ref_async(&self, value: &String) -> crate::ValidatorResult {
-    self
-      .validate_str_async_inner(StrArg::String(value), None)
-      .await
+    self.validate_str_async_inner(value, None).await
   }
 }
 
 #[cfg(feature = "async")]
-impl crate::ValidateAsync<Option<String>> for Rule<String> {
+impl crate::ValidateAsync<Option<String>> for Rule<str> {
   async fn validate_async(&self, value: Option<String>) -> crate::ValidatorResult {
     match value {
       None if self.requires_value() => Err(Violation::value_missing()),
       None => Ok(()),
-      Some(ref v) => self.validate_str_async_inner(StrArg::String(v), None).await,
+      Some(ref v) => self.validate_str_async_inner(v, None).await,
     }
   }
 }
 
 #[cfg(feature = "async")]
-impl crate::ValidateRefAsync<Option<String>> for Rule<String> {
+impl crate::ValidateRefAsync<Option<String>> for Rule<str> {
   async fn validate_ref_async(&self, value: &Option<String>) -> crate::ValidatorResult {
     match value {
       None if self.requires_value() => Err(Violation::value_missing()),
       None => Ok(()),
-      Some(v) => self.validate_str_async_inner(StrArg::String(v), None).await,
+      Some(v) => self.validate_str_async_inner(v, None).await,
     }
   }
 }
@@ -825,14 +786,14 @@ mod tests {
 
   #[test]
   fn validate_option_string_none_is_ok_when_not_required() {
-    let rule = Rule::<String>::All(vec![]);
+    let rule = Rule::<str>::All(vec![]);
 
     assert!(Validate::<Option<String>>::validate(&rule, None).is_ok());
   }
 
   #[test]
   fn validate_option_string_none_errors_when_required() {
-    let rule = Rule::<String>::Required;
+    let rule = Rule::<str>::Required;
 
     let result = Validate::<Option<String>>::validate(&rule, None);
     assert_eq!(result, Err(Violation::value_missing()));
@@ -840,7 +801,7 @@ mod tests {
 
   #[test]
   fn validate_option_string_some_delegates_to_string_validation() {
-    let rule = Rule::<String>::Email(EmailOptions::default());
+    let rule = Rule::<str>::Email(EmailOptions::default());
 
     assert!(
       Validate::<Option<String>>::validate(&rule, Some("user@example.com".to_owned())).is_ok()
@@ -850,14 +811,14 @@ mod tests {
 
   #[test]
   fn validate_ref_option_string_none_is_ok_when_not_required() {
-    let rule = Rule::<String>::All(vec![]);
+    let rule = Rule::<str>::All(vec![]);
 
     assert!(ValidateRef::<Option<String>>::validate_ref(&rule, &None).is_ok());
   }
 
   #[test]
   fn validate_ref_option_string_none_errors_when_required() {
-    let rule = Rule::<String>::Required;
+    let rule = Rule::<str>::Required;
 
     let result = ValidateRef::<Option<String>>::validate_ref(&rule, &None);
     assert_eq!(result, Err(Violation::value_missing()));
@@ -865,7 +826,7 @@ mod tests {
 
   #[test]
   fn validate_ref_option_string_some_delegates_to_string_validation() {
-    let rule = Rule::<String>::Email(EmailOptions::default());
+    let rule = Rule::<str>::Email(EmailOptions::default());
     let valid = Some("user@example.com".to_owned());
     let invalid = Some("not-an-email".to_owned());
 
@@ -879,7 +840,7 @@ mod tests {
 
   #[test]
   fn test_validate_str_required() {
-    let rule = Rule::<String>::Required;
+    let rule = Rule::<str>::Required;
     assert!(rule.validate_str("hello").is_ok());
     assert!(rule.validate_str("").is_err());
     assert!(rule.validate_str("   ").is_err());
@@ -887,7 +848,7 @@ mod tests {
 
   #[test]
   fn test_validate_str_min_length() {
-    let rule = Rule::<String>::MinLength(3);
+    let rule = Rule::<str>::MinLength(3);
     assert!(rule.validate_str("hello").is_ok());
     assert!(rule.validate_str("abc").is_ok());
     assert!(rule.validate_str("ab").is_err());
@@ -896,7 +857,7 @@ mod tests {
 
   #[test]
   fn test_validate_str_max_length() {
-    let rule = Rule::<String>::MaxLength(5);
+    let rule = Rule::<str>::MaxLength(5);
     assert!(rule.validate_str("hello").is_ok());
     assert!(rule.validate_str("hi").is_ok());
     assert!(rule.validate_str("").is_ok());
@@ -905,7 +866,7 @@ mod tests {
 
   #[test]
   fn test_validate_str_exact_length() {
-    let rule = Rule::<String>::ExactLength(5);
+    let rule = Rule::<str>::ExactLength(5);
     assert!(rule.validate_str("hello").is_ok());
     assert!(rule.validate_str("hi").is_err());
     assert!(rule.validate_str("hello!").is_err());
@@ -913,7 +874,7 @@ mod tests {
 
   #[test]
   fn test_validate_str_pattern() {
-    let rule = Rule::<String>::pattern(r"^\d+$").unwrap();
+    let rule = Rule::<str>::pattern(r"^\d+$").unwrap();
     assert!(rule.validate_str("123").is_ok());
     assert!(rule.validate_str("abc").is_err());
     assert!(rule.validate_str("12a").is_err());
@@ -921,7 +882,7 @@ mod tests {
 
   #[test]
   fn test_validate_str_email() {
-    let rule = Rule::<String>::Email(Default::default());
+    let rule = Rule::<str>::Email(Default::default());
     assert!(rule.validate_str("user@example.com").is_ok());
     assert!(rule.validate_str("user@sub.example.com").is_ok());
     assert!(rule.validate_str("invalid").is_err());
@@ -935,7 +896,7 @@ mod tests {
 
   #[test]
   fn test_validate_str_email_allow_ip() {
-    let rule = Rule::<String>::Email(crate::EmailOptions {
+    let rule = Rule::<str>::Email(crate::EmailOptions {
       allow_ip: true,
       ..Default::default()
     });
@@ -949,7 +910,7 @@ mod tests {
 
   #[test]
   fn test_validate_str_email_allow_local() {
-    let rule = Rule::<String>::Email(crate::EmailOptions {
+    let rule = Rule::<str>::Email(crate::EmailOptions {
       allow_local: true,
       ..Default::default()
     });
@@ -957,13 +918,13 @@ mod tests {
     assert!(rule.validate_str("user@example.com").is_ok());
 
     // Without allow_local, localhost is rejected
-    let strict = Rule::<String>::Email(Default::default());
+    let strict = Rule::<str>::Email(Default::default());
     assert!(strict.validate_str("user@localhost").is_err());
   }
 
   #[test]
   fn test_validate_str_email_no_check_domain() {
-    let rule = Rule::<String>::Email(crate::EmailOptions {
+    let rule = Rule::<str>::Email(crate::EmailOptions {
       check_domain: false,
       ..Default::default()
     });
@@ -974,7 +935,7 @@ mod tests {
 
   #[test]
   fn test_validate_str_email_local_part_length() {
-    let rule = Rule::<String>::Email(crate::EmailOptions {
+    let rule = Rule::<str>::Email(crate::EmailOptions {
       min_local_part_length: 3,
       max_local_part_length: 10,
       ..Default::default()
@@ -987,19 +948,19 @@ mod tests {
 
   #[test]
   fn test_validate_str_email_ip_rejected_by_default() {
-    let rule = Rule::<String>::Email(Default::default());
+    let rule = Rule::<str>::Email(Default::default());
     assert!(rule.validate_str("user@[192.168.0.1]").is_err());
   }
 
   #[test]
   fn test_validate_str_email_local_rejected_by_default() {
-    let rule = Rule::<String>::Email(Default::default());
+    let rule = Rule::<str>::Email(Default::default());
     assert!(rule.validate_str("user@localhost").is_err());
   }
 
   #[test]
   fn test_validate_str_url() {
-    let rule = Rule::<String>::Url(crate::UrlOptions::default());
+    let rule = Rule::<str>::Url(crate::UrlOptions::default());
     assert!(rule.validate_str("http://example.com").is_ok());
     assert!(rule.validate_str("https://example.com/path").is_ok());
     assert!(rule.validate_str("not-a-url").is_err());
@@ -1008,7 +969,7 @@ mod tests {
 
   #[test]
   fn test_validate_str_url_any_scheme() {
-    let rule = Rule::<String>::Url(crate::UrlOptions {
+    let rule = Rule::<str>::Url(crate::UrlOptions {
       allowed_schemes: None,
     });
     assert!(rule.validate_str("http://example.com").is_ok());
@@ -1020,7 +981,7 @@ mod tests {
 
   #[test]
   fn test_validate_str_url_custom_schemes() {
-    let rule = Rule::<String>::Url(crate::UrlOptions {
+    let rule = Rule::<str>::Url(crate::UrlOptions {
       allowed_schemes: Some(vec!["ftp".into(), "ftps".into()]),
     });
     assert!(rule.validate_str("ftp://example.com").is_ok());
@@ -1031,7 +992,7 @@ mod tests {
 
   #[test]
   fn test_validate_str_url_scheme_case_insensitive() {
-    let rule = Rule::<String>::Url(crate::UrlOptions {
+    let rule = Rule::<str>::Url(crate::UrlOptions {
       allowed_schemes: Some(vec!["https".into()]),
     });
     assert!(rule.validate_str("https://example.com").is_ok());
@@ -1041,7 +1002,7 @@ mod tests {
 
   #[test]
   fn test_validate_str_url_composed_with_required() {
-    let rule = Rule::<String>::Required.and(Rule::Url(crate::UrlOptions::default()));
+    let rule = Rule::<str>::Required.and(Rule::Url(crate::UrlOptions::default()));
     assert!(rule.validate_str("https://example.com").is_ok());
     assert!(rule.validate_str("").is_err());
     assert!(rule.validate_str("not-a-url").is_err());
@@ -1049,7 +1010,7 @@ mod tests {
 
   #[test]
   fn test_validate_str_url_compiled() {
-    let rule = Rule::<String>::Url(crate::UrlOptions::default());
+    let rule = Rule::<str>::Url(crate::UrlOptions::default());
     assert!(rule.validate_str("http://example.com").is_ok());
     assert!(
       rule
@@ -1063,21 +1024,21 @@ mod tests {
   #[test]
   fn test_validate_str_url_with_message() {
     let rule =
-      Rule::<String>::Url(crate::UrlOptions::default()).with_message("Please enter a valid URL");
+      Rule::<str>::Url(crate::UrlOptions::default()).with_message("Please enter a valid URL");
     let err = rule.validate_str("bad").unwrap_err();
     assert_eq!(err.message(), "Please enter a valid URL");
   }
 
   #[test]
   fn test_validate_str_equals() {
-    let rule = Rule::<String>::Equals("secret".to_string());
+    let rule = Rule::<str>::Equals("secret".to_string());
     assert!(rule.validate_str("secret").is_ok());
     assert!(rule.validate_str("wrong").is_err());
   }
 
   #[test]
   fn test_validate_str_one_of() {
-    let rule = Rule::<String>::OneOf(vec!["a".to_string(), "b".to_string(), "c".to_string()]);
+    let rule = Rule::<str>::OneOf(vec!["a".to_string(), "b".to_string(), "c".to_string()]);
     assert!(rule.validate_str("a").is_ok());
     assert!(rule.validate_str("b").is_ok());
     assert!(rule.validate_str("d").is_err());
@@ -1085,7 +1046,7 @@ mod tests {
 
   #[test]
   fn test_validate_str_all() {
-    let rule = Rule::<String>::MinLength(3).and(Rule::MaxLength(10));
+    let rule = Rule::<str>::MinLength(3).and(Rule::MaxLength(10));
     assert!(rule.validate_str("hello").is_ok());
     assert!(rule.validate_str("hi").is_err());
     assert!(rule.validate_str("hello world!").is_err());
@@ -1093,7 +1054,7 @@ mod tests {
 
   #[test]
   fn test_validate_str_any() {
-    let rule = Rule::<String>::Email(Default::default()).or(Rule::Url(Default::default()));
+    let rule = Rule::<str>::Email(Default::default()).or(Rule::Url(Default::default()));
     assert!(rule.validate_str("user@example.com").is_ok());
     assert!(rule.validate_str("http://example.com").is_ok());
     assert!(rule.validate_str("neither").is_err());
@@ -1101,14 +1062,14 @@ mod tests {
 
   #[test]
   fn test_validate_str_not() {
-    let rule = Rule::<String>::MinLength(5).not();
+    let rule = Rule::<str>::MinLength(5).not();
     assert!(rule.validate_str("hi").is_ok()); // Less than 5 chars, so NOT passes
     assert!(rule.validate_str("hello").is_err()); // 5 chars, so NOT fails
   }
 
   #[test]
   fn test_validate_str_when() {
-    let rule = Rule::<String>::When {
+    let rule = Rule::<str>::When {
       condition: Condition::IsNotEmpty,
       then_rule: Box::new(Rule::MinLength(5)),
       else_rule: None,
@@ -1120,7 +1081,7 @@ mod tests {
 
   #[test]
   fn test_validate_str_with_message() {
-    let rule = Rule::<String>::MinLength(8).with_message("Password too short.");
+    let rule = Rule::<str>::MinLength(8).with_message("Password too short.");
     let result = rule.validate_str("hi");
     assert!(result.is_err());
     let violation = result.unwrap_err();
@@ -1129,7 +1090,7 @@ mod tests {
 
   #[test]
   fn test_validate_str_all_violations() {
-    let rule = Rule::<String>::MinLength(3)
+    let rule = Rule::<str>::MinLength(3)
       .and(Rule::MaxLength(5))
       .and(Rule::pattern(r"^\d+$").unwrap());
 
@@ -1147,19 +1108,19 @@ mod tests {
 
   #[test]
   fn test_validate_str_option_none_non_required() {
-    let rule = Rule::<String>::MinLength(3);
+    let rule = Rule::<str>::MinLength(3);
     assert!(rule.validate_str_option(None).is_ok());
 
-    let rule = Rule::<String>::pattern(r"^\d+$").unwrap();
+    let rule = Rule::<str>::pattern(r"^\d+$").unwrap();
     assert!(rule.validate_str_option(None).is_ok());
 
-    let rule = Rule::<String>::Email(Default::default());
+    let rule = Rule::<str>::Email(Default::default());
     assert!(rule.validate_str_option(None).is_ok());
   }
 
   #[test]
   fn test_validate_str_option_none_required() {
-    let rule = Rule::<String>::Required;
+    let rule = Rule::<str>::Required;
     assert!(rule.validate_str_option(None).is_err());
 
     let violation = rule.validate_str_option(None).unwrap_err();
@@ -1171,31 +1132,31 @@ mod tests {
 
   #[test]
   fn test_validate_str_option_none_all_with_required() {
-    let rule = Rule::<String>::Required.and(Rule::MinLength(3));
+    let rule = Rule::<str>::Required.and(Rule::MinLength(3));
     assert!(rule.validate_str_option(None).is_err());
   }
 
   #[test]
   fn test_validate_str_option_none_all_without_required() {
-    let rule = Rule::<String>::MinLength(3).and(Rule::MaxLength(10));
+    let rule = Rule::<str>::MinLength(3).and(Rule::MaxLength(10));
     assert!(rule.validate_str_option(None).is_ok());
   }
 
   #[test]
   fn test_validate_str_option_some_valid() {
-    let rule = Rule::<String>::MinLength(3);
+    let rule = Rule::<str>::MinLength(3);
     assert!(rule.validate_str_option(Some("hello")).is_ok());
   }
 
   #[test]
   fn test_validate_str_option_some_invalid() {
-    let rule = Rule::<String>::MinLength(5);
+    let rule = Rule::<str>::MinLength(5);
     assert!(rule.validate_str_option(Some("hi")).is_err());
   }
 
   #[test]
   fn test_validate_str_option_all() {
-    let rule = Rule::<String>::Required.and(Rule::MinLength(3));
+    let rule = Rule::<str>::Required.and(Rule::MinLength(3));
 
     let result = rule.validate_str_option_all(None);
     assert!(result.is_err());
@@ -1212,7 +1173,7 @@ mod tests {
 
   #[test]
   fn test_validate_uri_absolute_default() {
-    let rule = Rule::<String>::Uri(crate::UriOptions::default());
+    let rule = Rule::<str>::Uri(crate::UriOptions::default());
     assert!(rule.validate_str("http://example.com").is_ok());
     assert!(rule.validate_str("https://example.com/path?q=1").is_ok());
     assert!(rule.validate_str("ftp://files.example.com").is_ok());
@@ -1220,7 +1181,7 @@ mod tests {
 
   #[test]
   fn test_validate_uri_relative_default() {
-    let rule = Rule::<String>::Uri(crate::UriOptions::default());
+    let rule = Rule::<str>::Uri(crate::UriOptions::default());
     assert!(rule.validate_str("/path/to/resource").is_ok());
     assert!(rule.validate_str("relative/path").is_ok());
     assert!(rule.validate_str("../parent").is_ok());
@@ -1228,14 +1189,14 @@ mod tests {
 
   #[test]
   fn test_validate_uri_empty_string() {
-    let rule = Rule::<String>::Uri(crate::UriOptions::default());
+    let rule = Rule::<str>::Uri(crate::UriOptions::default());
     // Empty string is not a valid relative URI
     assert!(rule.validate_str("").is_err());
   }
 
   #[test]
   fn test_validate_uri_absolute_only() {
-    let rule = Rule::<String>::Uri(crate::UriOptions {
+    let rule = Rule::<str>::Uri(crate::UriOptions {
       allow_absolute: true,
       allow_relative: false,
       allowed_schemes: None,
@@ -1246,7 +1207,7 @@ mod tests {
 
   #[test]
   fn test_validate_uri_relative_only() {
-    let rule = Rule::<String>::Uri(crate::UriOptions {
+    let rule = Rule::<str>::Uri(crate::UriOptions {
       allow_absolute: false,
       allow_relative: true,
       allowed_schemes: None,
@@ -1257,7 +1218,7 @@ mod tests {
 
   #[test]
   fn test_validate_uri_both_disabled() {
-    let rule = Rule::<String>::Uri(crate::UriOptions {
+    let rule = Rule::<str>::Uri(crate::UriOptions {
       allow_absolute: false,
       allow_relative: false,
       allowed_schemes: None,
@@ -1268,7 +1229,7 @@ mod tests {
 
   #[test]
   fn test_validate_uri_allowed_schemes() {
-    let rule = Rule::<String>::Uri(crate::UriOptions {
+    let rule = Rule::<str>::Uri(crate::UriOptions {
       allow_absolute: true,
       allow_relative: false,
       allowed_schemes: Some(vec!["https".into()]),
@@ -1280,7 +1241,7 @@ mod tests {
 
   #[test]
   fn test_validate_uri_scheme_case_insensitive() {
-    let rule = Rule::<String>::Uri(crate::UriOptions {
+    let rule = Rule::<str>::Uri(crate::UriOptions {
       allow_absolute: true,
       allow_relative: false,
       allowed_schemes: Some(vec!["HTTPS".into()]),
@@ -1290,7 +1251,7 @@ mod tests {
 
   #[test]
   fn test_validate_uri_with_message() {
-    let rule = Rule::<String>::Uri(crate::UriOptions {
+    let rule = Rule::<str>::Uri(crate::UriOptions {
       allow_absolute: true,
       allow_relative: false,
       allowed_schemes: Some(vec!["https".into()]),
@@ -1304,14 +1265,14 @@ mod tests {
 
   #[test]
   fn test_validate_uri_composed() {
-    let rule = Rule::<String>::Required.and(Rule::Uri(crate::UriOptions::default()));
+    let rule = Rule::<str>::Required.and(Rule::Uri(crate::UriOptions::default()));
     assert!(rule.validate_str("http://example.com").is_ok());
     assert!(rule.validate_str("").is_err());
   }
 
   #[test]
   fn test_validate_uri_scheme_restriction() {
-    let rule = Rule::<String>::Uri(crate::UriOptions {
+    let rule = Rule::<str>::Uri(crate::UriOptions {
       allow_absolute: true,
       allow_relative: false,
       allowed_schemes: Some(vec!["https".into()]),
@@ -1326,7 +1287,7 @@ mod tests {
 
   #[test]
   fn test_validate_ip_v4_default() {
-    let rule = Rule::<String>::Ip(crate::IpOptions::default());
+    let rule = Rule::<str>::Ip(crate::IpOptions::default());
     assert!(rule.validate_str("192.168.1.1").is_ok());
     assert!(rule.validate_str("0.0.0.0").is_ok());
     assert!(rule.validate_str("255.255.255.255").is_ok());
@@ -1334,7 +1295,7 @@ mod tests {
 
   #[test]
   fn test_validate_ip_v4_invalid() {
-    let rule = Rule::<String>::Ip(crate::IpOptions::default());
+    let rule = Rule::<str>::Ip(crate::IpOptions::default());
     assert!(rule.validate_str("256.1.1.1").is_err());
     assert!(rule.validate_str("not-an-ip").is_err());
     assert!(rule.validate_str("").is_err());
@@ -1342,7 +1303,7 @@ mod tests {
 
   #[test]
   fn test_validate_ip_v6_default() {
-    let rule = Rule::<String>::Ip(crate::IpOptions::default());
+    let rule = Rule::<str>::Ip(crate::IpOptions::default());
     assert!(rule.validate_str("::1").is_ok());
     assert!(rule.validate_str("2001:db8::1").is_ok());
     assert!(rule.validate_str("fe80::1%25eth0").is_err()); // zone id not valid for std parser
@@ -1350,7 +1311,7 @@ mod tests {
 
   #[test]
   fn test_validate_ip_v4_only() {
-    let rule = Rule::<String>::Ip(crate::IpOptions {
+    let rule = Rule::<str>::Ip(crate::IpOptions {
       allow_ipv4: true,
       allow_ipv6: false,
       ..Default::default()
@@ -1361,7 +1322,7 @@ mod tests {
 
   #[test]
   fn test_validate_ip_v6_only() {
-    let rule = Rule::<String>::Ip(crate::IpOptions {
+    let rule = Rule::<str>::Ip(crate::IpOptions {
       allow_ipv4: false,
       allow_ipv6: true,
       ..Default::default()
@@ -1372,7 +1333,7 @@ mod tests {
 
   #[test]
   fn test_validate_ip_literal_brackets() {
-    let rule = Rule::<String>::Ip(crate::IpOptions {
+    let rule = Rule::<str>::Ip(crate::IpOptions {
       allow_literal: true,
       ..Default::default()
     });
@@ -1382,7 +1343,7 @@ mod tests {
 
   #[test]
   fn test_validate_ip_literal_disabled() {
-    let rule = Rule::<String>::Ip(crate::IpOptions {
+    let rule = Rule::<str>::Ip(crate::IpOptions {
       allow_literal: false,
       ..Default::default()
     });
@@ -1392,7 +1353,7 @@ mod tests {
 
   #[test]
   fn test_validate_ip_ipvfuture() {
-    let rule = Rule::<String>::Ip(crate::IpOptions {
+    let rule = Rule::<str>::Ip(crate::IpOptions {
       allow_ipvfuture: true,
       ..Default::default()
     });
@@ -1402,7 +1363,7 @@ mod tests {
 
   #[test]
   fn test_validate_ip_ipvfuture_disabled() {
-    let rule = Rule::<String>::Ip(crate::IpOptions {
+    let rule = Rule::<str>::Ip(crate::IpOptions {
       allow_ipvfuture: false,
       allow_ipv4: false,
       allow_ipv6: false,
@@ -1413,7 +1374,7 @@ mod tests {
 
   #[test]
   fn test_validate_ip_ipvfuture_in_brackets() {
-    let rule = Rule::<String>::Ip(crate::IpOptions {
+    let rule = Rule::<str>::Ip(crate::IpOptions {
       allow_ipvfuture: true,
       allow_literal: true,
       ..Default::default()
@@ -1423,7 +1384,7 @@ mod tests {
 
   #[test]
   fn test_validate_ip_with_message() {
-    let rule = Rule::<String>::Ip(crate::IpOptions {
+    let rule = Rule::<str>::Ip(crate::IpOptions {
       allow_ipv4: true,
       allow_ipv6: false,
       ..Default::default()
@@ -1437,14 +1398,14 @@ mod tests {
 
   #[test]
   fn test_validate_ip_composed() {
-    let rule = Rule::<String>::Required.and(Rule::Ip(crate::IpOptions::default()));
+    let rule = Rule::<str>::Required.and(Rule::Ip(crate::IpOptions::default()));
     assert!(rule.validate_str("192.168.1.1").is_ok());
     assert!(rule.validate_str("").is_err());
   }
 
   #[test]
   fn test_validate_ip_all_violations() {
-    let rule = Rule::<String>::Required.and(Rule::Ip(crate::IpOptions {
+    let rule = Rule::<str>::Required.and(Rule::Ip(crate::IpOptions {
       allow_ipv4: true,
       allow_ipv6: false,
       ..Default::default()
@@ -1462,26 +1423,26 @@ mod tests {
 
   #[test]
   fn test_uri_rule_serialization() {
-    let rule = Rule::<String>::Uri(crate::UriOptions {
+    let rule = Rule::<str>::Uri(crate::UriOptions {
       allow_absolute: true,
       allow_relative: false,
       allowed_schemes: Some(vec!["https".into()]),
     });
     let json = serde_json::to_string(&rule).unwrap();
-    let deserialized: Rule<String> = serde_json::from_str(&json).unwrap();
+    let deserialized: Rule<str> = serde_json::from_str(&json).unwrap();
     assert_eq!(rule, deserialized);
   }
 
   #[test]
   fn test_ip_rule_serialization() {
-    let rule = Rule::<String>::Ip(crate::IpOptions {
+    let rule = Rule::<str>::Ip(crate::IpOptions {
       allow_ipv4: true,
       allow_ipv6: false,
       allow_ipvfuture: true,
       allow_literal: false,
     });
     let json = serde_json::to_string(&rule).unwrap();
-    let deserialized: Rule<String> = serde_json::from_str(&json).unwrap();
+    let deserialized: Rule<str> = serde_json::from_str(&json).unwrap();
     assert_eq!(rule, deserialized);
   }
 
@@ -1492,14 +1453,14 @@ mod tests {
   #[test]
   fn test_uri_constructor() {
     let opts = crate::UriOptions::default();
-    let rule = Rule::<String>::uri(opts.clone());
+    let rule = Rule::<str>::uri(opts.clone());
     assert_eq!(rule, Rule::Uri(opts));
   }
 
   #[test]
   fn test_ip_constructor() {
     let opts = crate::IpOptions::default();
-    let rule = Rule::<String>::ip(opts.clone());
+    let rule = Rule::<str>::ip(opts.clone());
     assert_eq!(rule, Rule::Ip(opts));
   }
 
@@ -1509,7 +1470,7 @@ mod tests {
 
   #[test]
   fn test_validate_hostname_dns() {
-    let rule = Rule::<String>::Hostname(crate::HostnameOptions::default());
+    let rule = Rule::<str>::Hostname(crate::HostnameOptions::default());
     assert!(rule.validate_str("example.com").is_ok());
     assert!(rule.validate_str("sub.example.com").is_ok());
     assert!(rule.validate_str("deep.sub.example.com").is_ok());
@@ -1519,13 +1480,13 @@ mod tests {
 
   #[test]
   fn test_validate_hostname_dns_trailing_dot() {
-    let rule = Rule::<String>::Hostname(crate::HostnameOptions::default());
+    let rule = Rule::<str>::Hostname(crate::HostnameOptions::default());
     assert!(rule.validate_str("example.com.").is_ok());
   }
 
   #[test]
   fn test_validate_hostname_dns_disallowed() {
-    let rule = Rule::<String>::Hostname(crate::HostnameOptions {
+    let rule = Rule::<str>::Hostname(crate::HostnameOptions {
       allow_dns: false,
       ..Default::default()
     });
@@ -1535,7 +1496,7 @@ mod tests {
 
   #[test]
   fn test_validate_hostname_ip_allowed() {
-    let rule = Rule::<String>::Hostname(crate::HostnameOptions::default());
+    let rule = Rule::<str>::Hostname(crate::HostnameOptions::default());
     assert!(rule.validate_str("192.168.1.1").is_ok());
     assert!(rule.validate_str("10.0.0.1").is_ok());
     assert!(rule.validate_str("::1").is_ok());
@@ -1543,7 +1504,7 @@ mod tests {
 
   #[test]
   fn test_validate_hostname_ip_disallowed() {
-    let rule = Rule::<String>::Hostname(crate::HostnameOptions {
+    let rule = Rule::<str>::Hostname(crate::HostnameOptions {
       allow_ip: false,
       ..Default::default()
     });
@@ -1555,14 +1516,14 @@ mod tests {
 
   #[test]
   fn test_validate_hostname_local_default_rejected() {
-    let rule = Rule::<String>::Hostname(crate::HostnameOptions::default());
+    let rule = Rule::<str>::Hostname(crate::HostnameOptions::default());
     assert!(rule.validate_str("localhost").is_err());
     assert!(rule.validate_str("myhost").is_err());
   }
 
   #[test]
   fn test_validate_hostname_local_allowed() {
-    let rule = Rule::<String>::Hostname(crate::HostnameOptions {
+    let rule = Rule::<str>::Hostname(crate::HostnameOptions {
       allow_local: true,
       ..Default::default()
     });
@@ -1573,7 +1534,7 @@ mod tests {
 
   #[test]
   fn test_validate_hostname_require_public_ipv4() {
-    let rule = Rule::<String>::Hostname(crate::HostnameOptions {
+    let rule = Rule::<str>::Hostname(crate::HostnameOptions {
       require_public_ipv4: true,
       ..Default::default()
     });
@@ -1607,7 +1568,7 @@ mod tests {
 
   #[test]
   fn test_validate_hostname_invalid_inputs() {
-    let rule = Rule::<String>::Hostname(crate::HostnameOptions::default());
+    let rule = Rule::<str>::Hostname(crate::HostnameOptions::default());
     assert!(rule.validate_str("").is_err());
     assert!(rule.validate_str("-example.com").is_err());
     assert!(rule.validate_str("example-.com").is_err());
@@ -1618,7 +1579,7 @@ mod tests {
 
   #[test]
   fn test_validate_hostname_label_length() {
-    let rule = Rule::<String>::Hostname(crate::HostnameOptions::default());
+    let rule = Rule::<str>::Hostname(crate::HostnameOptions::default());
     // Label with 63 chars - ok
     let long_label = "a".repeat(63);
     assert!(rule.validate_str(&format!("{}.com", long_label)).is_ok());
@@ -1633,7 +1594,7 @@ mod tests {
 
   #[test]
   fn test_validate_hostname_total_length() {
-    let rule = Rule::<String>::Hostname(crate::HostnameOptions::default());
+    let rule = Rule::<str>::Hostname(crate::HostnameOptions::default());
     // Total length > 253 should fail
     let long_hostname = format!(
       "{}.{}.{}.{}.com",
@@ -1648,7 +1609,7 @@ mod tests {
 
   #[test]
   fn test_validate_hostname_with_message() {
-    let rule = Rule::<String>::Hostname(crate::HostnameOptions::default())
+    let rule = Rule::<str>::Hostname(crate::HostnameOptions::default())
       .with_message("Please enter a valid hostname");
     let err = rule.validate_str("!!!").unwrap_err();
     assert_eq!(err.message(), "Please enter a valid hostname");
@@ -1656,7 +1617,7 @@ mod tests {
 
   #[test]
   fn test_validate_hostname_composed() {
-    let rule = Rule::<String>::Required.and(Rule::Hostname(crate::HostnameOptions::default()));
+    let rule = Rule::<str>::Required.and(Rule::Hostname(crate::HostnameOptions::default()));
     assert!(rule.validate_str("example.com").is_ok());
     assert!(rule.validate_str("").is_err());
     assert!(rule.validate_str("!!!").is_err());
@@ -1664,7 +1625,7 @@ mod tests {
 
   #[test]
   fn test_validate_hostname_no_ip() {
-    let rule = Rule::<String>::Hostname(crate::HostnameOptions {
+    let rule = Rule::<str>::Hostname(crate::HostnameOptions {
       allow_ip: false,
       ..Default::default()
     });
@@ -1674,7 +1635,7 @@ mod tests {
 
   #[test]
   fn test_validate_hostname_all_violations() {
-    let rule = Rule::<String>::Required.and(Rule::Hostname(crate::HostnameOptions {
+    let rule = Rule::<str>::Required.and(Rule::Hostname(crate::HostnameOptions {
       allow_ip: false,
       ..Default::default()
     }));
@@ -1685,21 +1646,21 @@ mod tests {
 
   #[test]
   fn test_hostname_rule_serialization() {
-    let rule = Rule::<String>::Hostname(crate::HostnameOptions {
+    let rule = Rule::<str>::Hostname(crate::HostnameOptions {
       allow_dns: true,
       allow_ip: false,
       allow_local: true,
       require_public_ipv4: false,
     });
     let json = serde_json::to_string(&rule).unwrap();
-    let deserialized: Rule<String> = serde_json::from_str(&json).unwrap();
+    let deserialized: Rule<str> = serde_json::from_str(&json).unwrap();
     assert_eq!(rule, deserialized);
   }
 
   #[test]
   fn test_hostname_constructor() {
     let opts = crate::HostnameOptions::default();
-    let rule = Rule::<String>::hostname(opts.clone());
+    let rule = Rule::<str>::hostname(opts.clone());
     assert_eq!(rule, Rule::Hostname(opts));
   }
 
@@ -1709,7 +1670,7 @@ mod tests {
 
   #[test]
   fn test_validate_str_ref_returns_err() {
-    let rule = Rule::<String>::Ref("some_ref".into());
+    let rule = Rule::<str>::Ref("some_ref".into());
     let result = rule.validate_ref("test");
     assert!(result.is_err());
     let err = result.unwrap_err();
@@ -1719,7 +1680,7 @@ mod tests {
 
   #[test]
   fn test_validate_str_ref_via_validate_trait() {
-    let rule = Rule::<String>::Ref("some_ref".into());
+    let rule = Rule::<str>::Ref("some_ref".into());
     let result: Result<(), Violation> = Validate::validate(&rule, Some("test".to_string()));
     assert!(result.is_err());
     let err = result.unwrap_err();
@@ -1729,26 +1690,25 @@ mod tests {
 
   #[test]
   fn test_validate_str_ref_inside_all() {
-    let rule = Rule::<String>::All(vec![Rule::MinLength(1), Rule::Ref("some_ref".into())]);
+    let rule = Rule::<str>::All(vec![Rule::MinLength(1), Rule::Ref("some_ref".into())]);
     assert!(rule.validate_ref("test").is_err());
   }
 
   #[test]
   fn test_validate_str_ref_inside_any() {
     // Any: if one branch passes, the overall passes
-    let rule = Rule::<String>::Any(vec![Rule::Ref("some_ref".into()), Rule::MinLength(1)]);
+    let rule = Rule::<str>::Any(vec![Rule::Ref("some_ref".into()), Rule::MinLength(1)]);
     assert!(rule.validate_ref("test").is_ok());
 
     // Any: if all branches fail, the overall fails
-    let rule_all_fail =
-      Rule::<String>::Any(vec![Rule::Ref("some_ref".into()), Rule::MinLength(100)]);
+    let rule_all_fail = Rule::<str>::Any(vec![Rule::Ref("some_ref".into()), Rule::MinLength(100)]);
     assert!(rule_all_fail.validate_ref("test").is_err());
   }
 
   #[test]
   fn test_validate_str_ref_inside_not() {
     // Not(Ref) → Ref fails → Not succeeds
-    let rule = Rule::<String>::Not(Box::new(Rule::Ref("some_ref".into())));
+    let rule = Rule::<str>::Not(Box::new(Rule::Ref("some_ref".into())));
     assert!(rule.validate_ref("test").is_ok());
   }
 
@@ -1758,7 +1718,7 @@ mod tests {
 
   #[test]
   fn test_nested_depth2_all_containing_all_and_pattern() {
-    let rule = Rule::<String>::All(vec![
+    let rule = Rule::<str>::All(vec![
       Rule::All(vec![Rule::MinLength(2), Rule::MaxLength(10)]),
       Rule::pattern("^[a-z]+$").unwrap(),
     ]);
@@ -1770,7 +1730,7 @@ mod tests {
 
   #[test]
   fn test_nested_depth2_when_with_combinator_then() {
-    let rule = Rule::<String>::When {
+    let rule = Rule::<str>::When {
       condition: Condition::IsNotEmpty,
       then_rule: Box::new(Rule::All(vec![Rule::MinLength(3), Rule::MaxLength(10)])),
       else_rule: None,
@@ -1782,7 +1742,7 @@ mod tests {
 
   #[test]
   fn test_nested_depth2_when_with_combinator_else() {
-    let rule = Rule::<String>::When {
+    let rule = Rule::<str>::When {
       condition: Condition::Matches(crate::CompiledPattern::try_from("^[A-Z]").unwrap()),
       then_rule: Box::new(Rule::MinLength(5)),
       else_rule: Some(Box::new(Rule::All(vec![
@@ -1803,7 +1763,7 @@ mod tests {
     // Not(All([Any([MinLength(3), MaxLength(1)]), Pattern(...)]))
     // "ab" → Any fails (len 2: MinLength(3) fail, MaxLength(1) fail) → All fails → Not passes
     // "abc" → Any passes (MinLength(3) ok) and Pattern passes → All passes → Not fails
-    let rule = Rule::<String>::Not(Box::new(Rule::All(vec![
+    let rule = Rule::<str>::Not(Box::new(Rule::All(vec![
       Rule::Any(vec![Rule::MinLength(3), Rule::MaxLength(1)]),
       Rule::pattern("^[a-z]+$").unwrap(),
     ])));
@@ -1814,7 +1774,7 @@ mod tests {
   #[test]
   fn test_nested_any_with_not_and_all() {
     // Any([Not(MinLength(3)), All([MinLength(3), MaxLength(6)])])
-    let rule = Rule::<String>::Any(vec![
+    let rule = Rule::<str>::Any(vec![
       Rule::Not(Box::new(Rule::MinLength(3))),
       Rule::All(vec![Rule::MinLength(3), Rule::MaxLength(6)]),
     ]);
@@ -1828,55 +1788,60 @@ mod tests {
 
   #[test]
   fn test_empty_any_passes() {
-    let rule = Rule::<String>::Any(vec![]);
+    let rule = Rule::<str>::Any(vec![]);
     assert!(rule.validate_ref("anything").is_ok());
   }
 
-  // ---- #315: `&String` callers reach custom functions without a copy ----
+  // ---- #316: custom functions and message providers borrow the caller's bytes ----
 
-  /// Returns a slot plus a recorder that stores the address of the `&String` it is given.
+  /// Returns a slot plus a recorder that stores the address of the `&str` it is given.
   fn addr_recorder() -> (
     std::sync::Arc<std::sync::atomic::AtomicUsize>,
-    impl Fn(&String) + Send + Sync + Clone + 'static,
+    impl Fn(&str) + Send + Sync + Clone + 'static,
   ) {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let slot = std::sync::Arc::new(AtomicUsize::new(0));
     let s = slot.clone();
-    (slot, move |v: &String| {
-      s.store(v as *const String as usize, Ordering::SeqCst)
+    (slot, move |v: &str| {
+      s.store(v.as_ptr() as usize, Ordering::SeqCst)
     })
   }
 
-  fn addr_of(v: &String) -> usize {
-    v as *const String as usize
-  }
-
   #[test]
-  fn validate_ref_string_passes_callers_string_to_custom() {
+  fn custom_receives_callers_str_without_copy() {
     use std::sync::atomic::Ordering;
     let (seen, record) = addr_recorder();
-    let rule =
-      Rule::<String>::MinLength(1).and(Rule::custom(std::sync::Arc::new(move |v: &String| {
-        record(v);
-        Ok(())
-      })));
-    let value = String::from("hello");
-    assert!(ValidateRef::<String>::validate_ref(&rule, &value).is_ok());
-    assert_eq!(seen.load(Ordering::SeqCst), addr_of(&value));
+    let rule = Rule::<str>::MinLength(1).and(Rule::custom(std::sync::Arc::new(move |v: &str| {
+      record(v);
+      Ok(())
+    })));
 
-    // Option<String> entry points borrow the inner String too.
+    // `&str` entry point (the path that used to copy).
+    let literal = "hello";
+    assert!(rule.validate_ref(literal).is_ok());
+    assert_eq!(seen.load(Ordering::SeqCst), literal.as_ptr() as usize);
+
+    // `&String` and `Option<String>` entry points.
+    let value = String::from("hello");
+    assert!(rule.validate_ref(&value).is_ok());
+    assert_eq!(seen.load(Ordering::SeqCst), value.as_ptr() as usize);
+
     let opt = Some(String::from("hello"));
     assert!(rule.validate_ref(&opt).is_ok());
-    assert_eq!(seen.load(Ordering::SeqCst), addr_of(opt.as_ref().unwrap()));
+    assert_eq!(
+      seen.load(Ordering::SeqCst),
+      opt.as_ref().unwrap().as_ptr() as usize
+    );
+    assert!(rule.validate(Some(String::from("hello"))).is_ok());
   }
 
   #[test]
-  fn validate_ref_string_passes_callers_string_to_condition_and_message() {
+  fn condition_and_message_provider_receive_callers_str_without_copy() {
     use std::sync::atomic::Ordering;
     let (cond_seen, cond_record) = addr_recorder();
     let (msg_seen, msg_record) = addr_recorder();
-    let rule = Rule::<String>::MinLength(10)
-      .when(Condition::Custom(std::sync::Arc::new(move |v: &String| {
+    let rule = Rule::<str>::MinLength(10)
+      .when(Condition::Custom(std::sync::Arc::new(move |v: &str| {
         cond_record(v);
         true
       })))
@@ -1887,23 +1852,27 @@ mod tests {
         },
         None,
       );
-    let value = String::from("short");
-    let err = ValidateRef::<String>::validate_ref(&rule, &value).unwrap_err();
+    let value = "short";
+    let err = rule.validate_ref(value).unwrap_err();
     assert_eq!(err.message(), "bad: short");
-    assert_eq!(cond_seen.load(Ordering::SeqCst), addr_of(&value));
-    assert_eq!(msg_seen.load(Ordering::SeqCst), addr_of(&value));
+    assert_eq!(cond_seen.load(Ordering::SeqCst), value.as_ptr() as usize);
+    assert_eq!(msg_seen.load(Ordering::SeqCst), value.as_ptr() as usize);
+
+    // Collect-all path hands the provider the same bytes.
+    assert_eq!(rule.validate_str_all(value).unwrap_err().len(), 1);
+    assert_eq!(msg_seen.load(Ordering::SeqCst), value.as_ptr() as usize);
   }
 
   #[test]
-  fn validate_ref_str_still_reaches_custom_condition_and_message() {
-    let rule = Rule::<String>::custom(std::sync::Arc::new(|v: &String| {
+  fn custom_condition_and_message_compose_on_str() {
+    let rule = Rule::<str>::custom(std::sync::Arc::new(|v: &str| {
       if v == "ok" {
         Ok(())
       } else {
         Err(Violation::new(crate::ViolationType::CustomError, "nope"))
       }
     }))
-    .when(Condition::Custom(std::sync::Arc::new(|v: &String| {
+    .when(Condition::Custom(std::sync::Arc::new(|v: &str| {
       !v.is_empty()
     })))
     .with_message_provider(|ctx| format!("bad: {}", ctx.value), None);
@@ -1911,7 +1880,6 @@ mod tests {
     assert!(rule.validate_ref("ok").is_ok());
     assert!(rule.validate_ref("").is_ok());
     assert_eq!(rule.validate_ref("x").unwrap_err().message(), "bad: x");
-    // Collect-all path wraps only when there is something to wrap.
     assert!(rule.validate_str_all("ok").is_ok());
     assert_eq!(rule.validate_str_all("x").unwrap_err().len(), 1);
   }

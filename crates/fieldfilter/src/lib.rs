@@ -81,7 +81,7 @@ pub use walrs_validation::{ValidateAsync, ValidateRefAsync};
 // Re-export FilterOp and TryFilterOp from walrs_filter
 pub use walrs_filter::{FilterError, FilterOp, TryFilterOp};
 
-pub use field::{Field, FieldBuilder};
+pub use field::{Field, FieldBuilder, FieldValue};
 pub use fieldset::Fieldset;
 #[cfg(feature = "derive")]
 pub use walrs_fieldset_derive::Fieldset as DeriveFieldset;

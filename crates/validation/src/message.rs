@@ -10,7 +10,7 @@
 //! use walrs_validation::{Message, MessageContext, MessageParams};
 //!
 //! // Static message
-//! let msg: Message<String> = Message::from("Must be at least 8 characters.");
+//! let msg: Message<str> = Message::from("Must be at least 8 characters.");
 //!
 //! // Dynamic message with value context
 //! let msg: Message<i32> = Message::provider(|ctx| {
@@ -155,7 +155,7 @@ impl MessageParams {
 /// ```rust
 /// use walrs_validation::{Message, MessageContext, MessageParams};
 ///
-/// let msg: Message<String> = Message::provider(|ctx| {
+/// let msg: Message<str> = Message::provider(|ctx| {
 ///     format!(
 ///         "Value '{}' must have at least {} characters.",
 ///         ctx.value,
@@ -232,7 +232,7 @@ impl<'a, T: ?Sized> MessageContext<'a, T> {
 /// use walrs_validation::Message;
 ///
 /// // Static message
-/// let msg: Message<String> = Message::from("Must be at least 8 characters.");
+/// let msg: Message<str> = Message::from("Must be at least 8 characters.");
 ///
 /// // Dynamic message with value context
 /// let msg: Message<i32> = Message::provider(|ctx| format!("Value {} is out of range.", ctx.value));
@@ -702,7 +702,7 @@ mod tests {
 
   #[test]
   fn test_message_provider_with_params() {
-    let msg: Message<String> = Message::provider(|ctx| {
+    let msg: Message<str> = Message::provider(|ctx| {
       format!(
         "Length must be at least {}.",
         ctx
@@ -720,7 +720,7 @@ mod tests {
   #[test]
   fn test_message_provider_resolve_without_context() {
     // When resolve() is called without context, default params are used
-    let msg: Message<String> = Message::provider(|ctx| {
+    let msg: Message<str> = Message::provider(|ctx| {
       format!(
         "min: {}, max: {}.",
         ctx.params.min.as_deref().unwrap_or("none"),
@@ -729,19 +729,15 @@ mod tests {
     });
 
     // resolve() creates a default MessageParams
-    assert_eq!(
-      msg.resolve(&"test".to_string(), None),
-      "min: none, max: none."
-    );
+    assert_eq!(msg.resolve("test", None), "min: none, max: none.");
   }
 
   #[test]
   fn test_message_static_resolve_with_context() {
     // Static messages ignore context
-    let msg: Message<String> = Message::from("Static error.");
+    let msg: Message<str> = Message::from("Static error.");
     let params = MessageParams::new("MinLength").with_min(8);
-    let value = "test".to_string();
-    let ctx = MessageContext::new(&value, params);
+    let ctx = MessageContext::new("test", params);
 
     assert_eq!(msg.resolve_with_context(&ctx), "Static error.");
   }

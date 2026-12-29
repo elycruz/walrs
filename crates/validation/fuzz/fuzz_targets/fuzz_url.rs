@@ -7,18 +7,18 @@ use walrs_validation::{Rule, UriOptions, UrlOptions};
 fuzz_target!(|data: &[u8]| {
     if let Ok(s) = std::str::from_utf8(data) {
         // URL with default options (http/https)
-        let rule = Rule::<String>::Url(UrlOptions::default());
+        let rule = Rule::<str>::Url(UrlOptions::default());
         let _ = rule.validate_ref(s);
 
         // URI with default options
-        let rule = Rule::<String>::Uri(UriOptions::default());
+        let rule = Rule::<str>::Uri(UriOptions::default());
         let _ = rule.validate_ref(s);
 
         // URL with scheme restrictions
         let opts = UrlOptions {
             allowed_schemes: Some(vec!["https".into(), "http".into()]),
         };
-        let rule = Rule::<String>::Url(opts);
+        let rule = Rule::<str>::Url(opts);
         let _ = rule.validate_ref(s);
 
         // URI — absolute only, https/http schemes
@@ -27,7 +27,7 @@ fuzz_target!(|data: &[u8]| {
             allow_relative: false,
             allowed_schemes: Some(vec!["https".into(), "http".into()]),
         };
-        let rule = Rule::<String>::Uri(opts);
+        let rule = Rule::<str>::Uri(opts);
         let _ = rule.validate_ref(s);
 
         // URI — relative only, no scheme restriction
@@ -36,7 +36,7 @@ fuzz_target!(|data: &[u8]| {
             allow_relative: true,
             allowed_schemes: None,
         };
-        let rule = Rule::<String>::Uri(opts);
+        let rule = Rule::<str>::Uri(opts);
         let _ = rule.validate_ref(s);
     }
 });

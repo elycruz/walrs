@@ -19,7 +19,7 @@ fn main() {
   // Create a username field with a localized error message
   // Note: We hardcode the min/max values in the closure since MessageParams
   // may not contain them depending on how the rule is composed.
-  let username_rule = Rule::<String>::MinLength(3)
+  let username_rule = Rule::<str>::MinLength(3)
     .and(Rule::MaxLength(20))
     .with_message_provider(
       |ctx| {
@@ -111,7 +111,7 @@ fn main() {
   // ========================================================================
   println!("\n--- Example 2: Password Field with Multiple Rules ---\n");
 
-  let password_rule = Rule::<String>::Required
+  let password_rule = Rule::<str>::Required
     .with_message_provider(
       |ctx| match ctx.locale {
         Some("es") => "La contraseña es obligatoria".to_string(),
@@ -120,7 +120,7 @@ fn main() {
       },
       None,
     )
-    .and(Rule::<String>::MinLength(8).with_message_provider(
+    .and(Rule::<str>::MinLength(8).with_message_provider(
       |ctx| {
         // Hardcode constraint value for the message
         let min = 8;
@@ -133,7 +133,7 @@ fn main() {
       None,
     ))
     .and(
-      Rule::<String>::pattern(r"[A-Z]")
+      Rule::<str>::pattern(r"[A-Z]")
         .unwrap()
         .with_message_provider(
           |ctx| match ctx.locale {
@@ -145,7 +145,7 @@ fn main() {
         ),
     )
     .and(
-      Rule::<String>::pattern(r"[0-9]")
+      Rule::<str>::pattern(r"[0-9]")
         .unwrap()
         .with_message_provider(
           |ctx| match ctx.locale {
@@ -211,10 +211,10 @@ fn main() {
     }
   }
 
-  let email_rule = Rule::<String>::Required
+  let email_rule = Rule::<str>::Required
     .with_message_provider(|ctx| translate("email.required", ctx.locale), None)
     .and(
-      Rule::<String>::Email(Default::default())
+      Rule::<str>::Email(Default::default())
         .with_message_provider(|ctx| translate("email.invalid", ctx.locale), None),
     );
 
@@ -248,7 +248,7 @@ fn main() {
   // without creating new fields. You can use Rule::with_locale to set the
   // locale on the rule, then validate via the ValidateRef trait.
 
-  let age_rule = Rule::<String>::pattern(r"^\d+$")
+  let age_rule = Rule::<str>::pattern(r"^\d+$")
     .unwrap()
     .with_message_provider(
       |ctx| match ctx.locale {

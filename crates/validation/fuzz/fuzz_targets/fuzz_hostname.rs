@@ -7,7 +7,7 @@ use walrs_validation::{HostnameOptions, Rule};
 fuzz_target!(|data: &[u8]| {
     if let Ok(s) = std::str::from_utf8(data) {
         // Default options
-        let rule = Rule::<String>::Hostname(HostnameOptions::default());
+        let rule = Rule::<str>::Hostname(HostnameOptions::default());
         let _ = rule.validate_ref(s);
 
         // DNS + IP + local allowed
@@ -17,7 +17,7 @@ fuzz_target!(|data: &[u8]| {
             allow_local: true,
             require_public_ipv4: false,
         };
-        let rule = Rule::<String>::Hostname(opts);
+        let rule = Rule::<str>::Hostname(opts);
         let _ = rule.validate_ref(s);
 
         // DNS only
@@ -27,7 +27,7 @@ fuzz_target!(|data: &[u8]| {
             allow_local: false,
             require_public_ipv4: false,
         };
-        let rule = Rule::<String>::Hostname(opts);
+        let rule = Rule::<str>::Hostname(opts);
         let _ = rule.validate_ref(s);
 
         // Require public IPv4
@@ -37,7 +37,7 @@ fuzz_target!(|data: &[u8]| {
             allow_local: false,
             require_public_ipv4: true,
         };
-        let rule = Rule::<String>::Hostname(opts);
+        let rule = Rule::<str>::Hostname(opts);
         let _ = rule.validate_ref(s);
     }
 });

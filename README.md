@@ -27,7 +27,7 @@ use walrs::validation::{Rule, ValidateRef};
 use walrs::filter::FilterOp;
 
 // Compose validation rules
-let username_rule = Rule::<String>::MinLength(3).and(Rule::MaxLength(20));
+let username_rule = Rule::<str>::MinLength(3).and(Rule::MaxLength(20));
 assert!(username_rule.validate_ref("alice").is_ok());
 assert!(username_rule.validate_ref("ab").is_err());
 

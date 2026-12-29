@@ -14,9 +14,9 @@ fn main() {
 
   // Example 1: Simple rules
   println!("1. Simple rules:");
-  let required = Rule::<String>::Required;
-  let min_length = Rule::<String>::MinLength(3);
-  let _max_length = Rule::<String>::MaxLength(50);
+  let required = Rule::<str>::Required;
+  let min_length = Rule::<str>::MinLength(3);
+  let _max_length = Rule::<str>::MaxLength(50);
 
   println!(
     "   Required rule on 'hello': {:?}",
@@ -34,7 +34,7 @@ fn main() {
 
   // Example 2: Combining rules with .and()
   println!("\n2. Combining rules with .and() (All must pass):");
-  let username_rule = Rule::<String>::Required
+  let username_rule = Rule::<str>::Required
     .and(Rule::MinLength(3))
     .and(Rule::MaxLength(20));
 
@@ -53,7 +53,7 @@ fn main() {
 
   // Example 3: Using Rule::All directly
   println!("\n3. Using Rule::All directly:");
-  let password_rule = Rule::<String>::All(vec![
+  let password_rule = Rule::<str>::All(vec![
     Rule::Required,
     Rule::MinLength(8),
     Rule::MaxLength(128),
@@ -72,7 +72,7 @@ fn main() {
   // Example 4: Using .or() combinator (Any must pass)
   println!("\n4. Using .or() combinator (Any must pass):");
   let contact_rule =
-    Rule::<String>::Email(Default::default()).or(Rule::pattern(r"^\d{3}-\d{4}$").unwrap());
+    Rule::<str>::Email(Default::default()).or(Rule::pattern(r"^\d{3}-\d{4}$").unwrap());
 
   println!(
     "   'user@example.com': {:?}",
@@ -83,7 +83,7 @@ fn main() {
 
   // Example 5: Using Rule::Any directly
   println!("\n5. Using Rule::Any directly:");
-  let flexible_id = Rule::<String>::Any(vec![
+  let flexible_id = Rule::<str>::Any(vec![
     Rule::Email(Default::default()),
     Rule::pattern(r"^\d{5,10}$").unwrap(),      // Numeric ID
     Rule::pattern(r"^[A-Z]{2}\d{6}$").unwrap(), // Code format
@@ -99,7 +99,7 @@ fn main() {
 
   // Example 6: Negation with .not()
   println!("\n6. Negation with .not():");
-  let not_empty = Rule::<String>::MinLength(1);
+  let not_empty = Rule::<str>::MinLength(1);
   let is_empty = not_empty.clone().not();
 
   println!(
@@ -113,7 +113,7 @@ fn main() {
 
   // Example 7: Conditional rules with .when()
   println!("\n7. Conditional rules with .when():");
-  let conditional_rule = Rule::<String>::MinLength(8).when(Condition::IsNotEmpty);
+  let conditional_rule = Rule::<str>::MinLength(8).when(Condition::IsNotEmpty);
 
   println!(
     "   MinLength(8).when(IsNotEmpty) on '': {:?}",
@@ -130,7 +130,7 @@ fn main() {
 
   // Example 8: Conditional with else using .when_else()
   println!("\n8. Conditional with else using .when_else():");
-  let with_else = Rule::<String>::MinLength(8).when_else(
+  let with_else = Rule::<str>::MinLength(8).when_else(
     Condition::IsNotEmpty,
     Rule::Required, // Else rule: require value if empty check fails
   );
@@ -140,9 +140,9 @@ fn main() {
 
   // Example 9: Pattern matching
   println!("\n9. Pattern matching:");
-  let email_pattern = Rule::<String>::Email(Default::default());
-  let url_pattern = Rule::<String>::Url(Default::default());
-  let custom_pattern = Rule::<String>::pattern(r"^[a-z]+$").unwrap();
+  let email_pattern = Rule::<str>::Email(Default::default());
+  let url_pattern = Rule::<str>::Url(Default::default());
+  let custom_pattern = Rule::<str>::pattern(r"^[a-z]+$").unwrap();
 
   println!(
     "   Email on 'test@example.com': {:?}",
@@ -187,8 +187,8 @@ fn main() {
 
   // Example 11: Exact length
   println!("\n11. Exact length:");
-  let pin_code = Rule::<String>::ExactLength(4);
-  let zip_code = Rule::<String>::ExactLength(5);
+  let pin_code = Rule::<str>::ExactLength(4);
+  let zip_code = Rule::<str>::ExactLength(5);
 
   println!("   PIN(4) on '123': {:?}", pin_code.validate_ref("123"));
   println!("   PIN(4) on '1234': {:?}", pin_code.validate_ref("1234"));
@@ -196,7 +196,7 @@ fn main() {
 
   // Example 12: OneOf for enum-like values
   println!("\n12. OneOf for enum-like values:");
-  let status_rule = Rule::<String>::OneOf(vec![
+  let status_rule = Rule::<str>::OneOf(vec![
     "pending".to_string(),
     "active".to_string(),
     "completed".to_string(),
@@ -215,7 +215,7 @@ fn main() {
   // Example 13: Custom messages
   println!("\n13. Custom error messages:");
   let with_message =
-    Rule::<String>::MinLength(8).with_message("Password must be at least 8 characters");
+    Rule::<str>::MinLength(8).with_message("Password must be at least 8 characters");
 
   match with_message.validate_ref("short") {
     Ok(()) => println!("   Valid"),
@@ -224,7 +224,7 @@ fn main() {
 
   // Example 14: Validating with combined rules (fail-fast)
   println!("\n14. Validating with combined rules:");
-  let strict_rule = Rule::<String>::Required
+  let strict_rule = Rule::<str>::Required
     .and(Rule::MinLength(8))
     .and(
       Rule::pattern(r"[0-9]")
@@ -247,7 +247,7 @@ fn main() {
 
   // Example 15: URI validation with options
   println!("\n15. URI validation:");
-  let uri_rule = Rule::<String>::Uri(UriOptions {
+  let uri_rule = Rule::<str>::Uri(UriOptions {
     allow_absolute: true,
     allow_relative: false,
     allowed_schemes: Some(vec!["https".into()]),
@@ -267,7 +267,7 @@ fn main() {
 
   // Example 16: IP address validation with options
   println!("\n16. IP address validation:");
-  let ipv4_only = Rule::<String>::Ip(IpOptions {
+  let ipv4_only = Rule::<str>::Ip(IpOptions {
     allow_ipv4: true,
     allow_ipv6: false,
     ..Default::default()
@@ -281,7 +281,7 @@ fn main() {
     ipv4_only.validate_ref("::1")
   );
 
-  let all_ip = Rule::<String>::Ip(IpOptions::default());
+  let all_ip = Rule::<str>::Ip(IpOptions::default());
   println!("   Ip(default) on '::1': {:?}", all_ip.validate_ref("::1"));
   println!(
     "   Ip(default) on '[::1]': {:?}",

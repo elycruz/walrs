@@ -15,7 +15,7 @@ struct FuzzInput {
 }
 
 fuzz_target!(|input: FuzzInput| {
-    let rule: Rule<String> = match input.rule_kind % 8 {
+    let rule: Rule<str> = match input.rule_kind % 8 {
         0 => Rule::Email(Default::default()),
         1 => Rule::Url(Default::default()),
         2 => Rule::Uri(Default::default()),
