@@ -27,9 +27,13 @@ walrs_validation → walrs_filter      → walrs_fieldfilter ← walrs_fieldset_
 
 ### Core Types
 
-- **`Field<T>`** — Single-field configuration combining optional `FilterOp<T>`
-  filters, optional `TryFilterOp<T>` fallible filters, and an optional
-  `Rule<T>` validation rule. Built via `FieldBuilder<T>` (derive_builder).
+- **`Field<T>`** — Single-field configuration combining an optional
+  `FilterOp<T>` filter, an optional `TryFilterOp<T>` fallible filter, and an
+  optional `Rule<T>` validation rule. Built via `FieldBuilder<T>`
+  (derive_builder), whose singular setters (`rule`, `filter`, `try_filter`)
+  store one value as-is and whose plural setters (`rules`, `filters`,
+  `try_filters`) wrap a `Vec` in `Rule::All` / `FilterOp::Chain` /
+  `TryFilterOp::Chain`.
 
 - **`Fieldset`** — Typed multi-field pipeline trait. Implemented by hand or
   via `#[derive(Fieldset)]` (the `derive` feature). Provides `filter()`,
