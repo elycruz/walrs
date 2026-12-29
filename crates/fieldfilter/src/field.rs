@@ -254,11 +254,16 @@ where
   #[builder(default = "None")]
   pub try_filter: Option<TryFilterOp<T>>,
 
-  /// When true, validation stops at the first violation. When false (the
-  /// default), every violation of the rule is collected and returned.
-  #[serde(default)]
-  #[builder(default = "false")]
+  /// When true (the default), validation stops at the first violation. When
+  /// false, every violation of the rule is collected and returned.
+  #[serde(default = "default_break_on_failure")]
+  #[builder(default = "true")]
   pub break_on_failure: bool,
+}
+
+/// Serde default for [`Field::break_on_failure`].
+fn default_break_on_failure() -> bool {
+  true
 }
 
 impl<T: FieldValue> Default for Field<T> {
@@ -269,7 +274,7 @@ impl<T: FieldValue> Default for Field<T> {
       rule: None,
       filter: None,
       try_filter: None,
-      break_on_failure: false,
+      break_on_failure: true,
     }
   }
 }
@@ -461,8 +466,8 @@ impl<T: FieldValue> Field<T> {
   /// Takes the borrowed form (`&str` for `Field<String>`, `&i64` for
   /// `Field<i64>`), avoiding any allocation at the call site.
   ///
-  /// Returns `Ok(())` if the rule passes, or `Err(Violations)` with every
-  /// violation — or only the first one when `break_on_failure` is set.
+  /// Returns `Ok(())` if the rule passes, or `Err(Violations)` with the first
+  /// violation — or every violation when `break_on_failure` is `false`.
   /// If the field has a locale set, it is applied to the rule for internationalized
   /// error messages.
   ///
@@ -691,15 +696,22 @@ mod tests {
         .unwrap()
     };
 
-    // Default (false): every violation is collected.
+    // false: every violation is collected.
     let all = build(false).validate_ref("ab").unwrap_err();
     assert_eq!(all.len(), 2);
     assert_eq!(build(false).sanitize_ref("ab").unwrap_err().len(), 2);
 
-    // true: stops at the first violation.
+    // true (the default): stops at the first violation.
     let first = build(true).validate_ref("ab").unwrap_err();
     assert_eq!(first.len(), 1);
     assert_eq!(first[0], all[0]);
+    assert!(Field::<String>::default().break_on_failure);
+    assert!(
+      FieldBuilder::<String>::default()
+        .build()
+        .unwrap()
+        .break_on_failure
+    );
 
     assert!(build(false).validate_ref("user@example.com").is_ok());
     assert!(build(true).validate_ref("user@example.com").is_ok());
@@ -710,6 +722,7 @@ mod tests {
     let field = FieldBuilder::<i64>::default()
       .locale("es")
       .rules(vec![Rule::Min(10), Rule::Step(4)])
+      .break_on_failure(false)
       .build()
       .unwrap();
     assert_eq!(field.validate(3).unwrap_err().len(), 2);
@@ -726,10 +739,10 @@ mod tests {
 
     let rule_only: Field<String> = serde_json::from_str(r#"{"rule":{"type":"required"}}"#).unwrap();
     assert_eq!(rule_only.rule, Some(Rule::Required));
-    assert!(!rule_only.break_on_failure);
+    assert!(rule_only.break_on_failure);
 
-    let explicit: Field<String> = serde_json::from_str(r#"{"break_on_failure":true}"#).unwrap();
-    assert!(explicit.break_on_failure);
+    let explicit: Field<String> = serde_json::from_str(r#"{"break_on_failure":false}"#).unwrap();
+    assert!(!explicit.break_on_failure);
   }
 
   #[test]

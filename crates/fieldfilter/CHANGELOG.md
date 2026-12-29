@@ -28,15 +28,16 @@ Initial crates.io release. The notes below describe changes that landed on
 - `FieldValue` is sealed and can no longer be implemented outside the crate.
 - `Field`'s `_ref` methods take `&T::Ref` (`&str` for `Field<String>`, as before).
 
-### Changed (breaking) — [issue #326](https://github.com/elycruz/walrs/issues/326)
+### Changed — [issue #326](https://github.com/elycruz/walrs/issues/326)
 
-- `Field::break_on_failure` now takes effect. With the default (`false`),
-  `validate*` and `sanitize*` return every violation of the rule; previously
-  they always returned only the first. Set it to `true` for the old behaviour.
+- `Field::break_on_failure` now takes effect and defaults to `true`, so
+  `validate*` and `sanitize*` return the first violation, as before. Set it to
+  `false` to collect every violation of the rule. Previously the flag
+  defaulted to `false` and was ignored.
 
 ### Fixed — [issue #327](https://github.com/elycruz/walrs/issues/327)
 
-- `Field` deserializes when `break_on_failure` is omitted (it defaults to `false`).
+- `Field` deserializes when `break_on_failure` is omitted (it defaults to `true`).
 
 ### Changed (breaking) — [issue #319](https://github.com/elycruz/walrs/issues/319)
 

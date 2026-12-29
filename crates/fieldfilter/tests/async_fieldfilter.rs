@@ -167,6 +167,7 @@ async fn break_on_failure_controls_async_violation_collection() {
 
   let number = FieldBuilder::<i64>::default()
     .rules(vec![Rule::Min(10), Rule::Step(4)])
+    .break_on_failure(false)
     .build()
     .unwrap();
   assert_eq!(number.validate_async(3).await.unwrap_err().len(), 2);
