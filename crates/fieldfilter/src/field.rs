@@ -286,8 +286,45 @@ where
   #[builder(default = "None")]
   pub try_filter: Option<TryFilterOp<T>>,
 
-  /// When true (the default), validation stops at the first violation. When
-  /// false, every violation of the rule is collected and returned.
+  /// Whether validation stops at the first violation (`true`, the default) or
+  /// collects every violation of the rule (`false`).
+  ///
+  /// - **Applies to** the inherent `validate*` and `sanitize*` methods,
+  ///   including the `_ref`, `_option` and `_async` forms. They always return
+  ///   [`Violations`]: one entry when `true`, every failing part of the rule
+  ///   when `false`.
+  /// - **Only matters for composed rules** ([`Rule::All`], [`Rule::and`],
+  ///   [`FieldBuilder::rules`]). A single rule yields at most one violation
+  ///   either way, and [`Rule::Any`] reports its violations only when every
+  ///   alternative fails.
+  /// - **Does not affect filters.** In `sanitize*`, a failing fallible filter
+  ///   returns its one violation and the rule is not run, whatever the value.
+  /// - **Does not affect the trait impls.** [`ValidateRef`] / [`Validate`]
+  ///   always return the first violation and [`ValidateRefAll`] always returns
+  ///   all of them, as do their async counterparts.
+  /// - **Serialized as** `"break_on_failure"`; when the key is omitted it
+  ///   deserializes to `true`.
+  ///
+  /// This is unrelated to `#[fieldset(break_on_failure)]` on
+  /// `#[derive(Fieldset)]`, which stops at the first *field* with violations.
+  ///
+  /// # Example
+  ///
+  /// ```rust
+  /// use walrs_fieldfilter::{Field, Rule};
+  ///
+  /// let build = |break_on_failure: bool| {
+  ///     Field::<String>::builder()
+  ///         .rules(vec![Rule::MinLength(5), Rule::Email(Default::default())])
+  ///         .break_on_failure(break_on_failure)
+  ///         .build()
+  ///         .unwrap()
+  /// };
+  ///
+  /// // "a" is too short and is not an email address.
+  /// assert_eq!(build(true).validate_ref("a").unwrap_err().len(), 1);
+  /// assert_eq!(build(false).validate_ref("a").unwrap_err().len(), 2);
+  /// ```
   #[serde(default = "default_break_on_failure")]
   #[builder(default = "true")]
   pub break_on_failure: bool,
@@ -535,6 +572,11 @@ impl<T: FieldValue> Field<T> {
   ///
   /// Applies infallible filters first, then fallible filters, then validates.
   /// Returns `Ok(filtered_value)` if all steps pass, or `Err(Violations)`.
+  ///
+  /// A failing fallible filter returns its single violation without running
+  /// the rule. Otherwise the rule's violations follow
+  /// [`break_on_failure`](Self::break_on_failure): the first one, or all of
+  /// them when it is `false`.
   pub fn sanitize(&self, value: T) -> Result<T, Violations> {
     let filtered = self.try_filter(self.filter(value))?;
     self.validate_ref(filtered.borrow())?;
