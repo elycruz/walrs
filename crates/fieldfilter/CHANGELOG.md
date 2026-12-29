@@ -36,6 +36,13 @@ Initial crates.io release. The notes below describe changes that landed on
 
 - `Field::builder()`, shorthand for `FieldBuilder::<T>::default()`.
 
+### Changed (breaking) — [issue #332](https://github.com/elycruz/walrs/issues/332)
+
+- `FieldBuilder::build()` returns `Result<Field<T>, Infallible>`: it could
+  never fail, and the error type now says so. The generated
+  `FieldBuilderError` type is gone. Existing `.build().unwrap()` calls compile
+  unchanged.
+
 ### Removed (breaking) — [issue #329](https://github.com/elycruz/walrs/issues/329)
 
 - `Field::name` and `FieldBuilder::name`: nothing read the name. A `"name"`

@@ -197,7 +197,9 @@ impl_field_value_scalar!(
 /// - String and scalar values: `String`, the integer and float primitives, `bool`, `char`
 /// - Filter-based transformation using the `FilterOp<T>` enum
 /// - Fallible filter-based transformation using the `TryFilterOp<T>` enum
-/// - Builder pattern via `FieldBuilder` (see [`Field::builder`])
+/// - Builder pattern via `FieldBuilder` (see [`Field::builder`]). Every setting
+///   has a default, so `build()` cannot fail: its error type is
+///   [`Infallible`](std::convert::Infallible).
 /// - JSON/YAML serialization for config-driven forms
 ///
 /// # Example
@@ -234,7 +236,11 @@ impl_field_value_scalar!(
 /// assert!(field.sanitize("  \0bad  ".to_string()).is_err());
 /// ```
 #[derive(Clone, Debug, Serialize, Deserialize, Builder)]
-#[builder(setter(into, strip_option), default)]
+#[builder(
+  setter(into, strip_option),
+  default,
+  build_fn(error = "std::convert::Infallible")
+)]
 #[serde(bound(serialize = "T: Serialize", deserialize = "T: Deserialize<'de>"))]
 pub struct Field<T>
 where
