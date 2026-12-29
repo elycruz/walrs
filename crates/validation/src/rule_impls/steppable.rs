@@ -1,6 +1,6 @@
 use std::cmp::Ordering;
 
-use crate::rule::{Rule, RuleResult};
+use crate::rule::{LocalizedRule, Rule, RuleResult};
 use crate::traits::{IsEmpty, Validate, ValidateRef, ValidateRefAll};
 use crate::{SteppableValue, Violation, ViolationType};
 
@@ -259,6 +259,22 @@ impl<T: SteppableValue + IsEmpty + Clone> ValidateRefAll<T> for Rule<T> {
   }
 }
 
+impl<T: SteppableValue + IsEmpty + Clone> ValidateRef<T> for LocalizedRule<'_, T> {
+  fn validate_ref(&self, value: &T) -> crate::ValidatorResult {
+    self.rule.validate_step_inner(*value, self.locale)
+  }
+}
+
+impl<T: SteppableValue + IsEmpty + Clone> ValidateRefAll<T> for LocalizedRule<'_, T> {
+  fn validate_ref_all(&self, value: &T) -> Result<(), crate::Violations> {
+    let mut violations = crate::Violations::default();
+    self
+      .rule
+      .collect_violations(*value, self.locale, &mut violations);
+    super::into_result(violations)
+  }
+}
+
 impl<T: SteppableValue + IsEmpty + Clone> ValidateRef<Option<T>> for Rule<T> {
   fn validate_ref(&self, value: &Option<T>) -> crate::ValidatorResult {
     match value {
@@ -414,6 +430,32 @@ impl<T: SteppableValue + IsEmpty + Clone + Send + Sync> Rule<T> {
 impl<T: SteppableValue + IsEmpty + Clone + Send + Sync> crate::ValidateRefAllAsync<T> for Rule<T> {
   async fn validate_ref_all_async(&self, value: &T) -> Result<(), crate::Violations> {
     self.validate_step_all_async(*value).await
+  }
+}
+
+#[cfg(feature = "async")]
+impl<T: SteppableValue + IsEmpty + Clone + Send + Sync> crate::ValidateRefAsync<T>
+  for LocalizedRule<'_, T>
+{
+  async fn validate_ref_async(&self, value: &T) -> crate::ValidatorResult {
+    self
+      .rule
+      .validate_step_async_inner(*value, self.locale)
+      .await
+  }
+}
+
+#[cfg(feature = "async")]
+impl<T: SteppableValue + IsEmpty + Clone + Send + Sync> crate::ValidateRefAllAsync<T>
+  for LocalizedRule<'_, T>
+{
+  async fn validate_ref_all_async(&self, value: &T) -> Result<(), crate::Violations> {
+    let mut violations = crate::Violations::default();
+    self
+      .rule
+      .collect_violations_async(*value, self.locale, &mut violations)
+      .await;
+    super::into_result(violations)
   }
 }
 

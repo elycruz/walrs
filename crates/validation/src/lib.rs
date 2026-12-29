@@ -100,6 +100,6 @@ pub use attributes::*;
 pub use fieldset_violations::*;
 pub use message::*;
 pub use options::*;
-pub use rule::{CompiledPattern, Condition, Rule, RuleResult};
+pub use rule::{CompiledPattern, Condition, LocalizedRule, Rule, RuleResult};
 pub use traits::*;
 pub use violation::*;

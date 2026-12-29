@@ -2,7 +2,7 @@ use crate::Violation;
 use crate::options::{
   DateOptions, DateRangeOptions, EmailOptions, HostnameOptions, IpOptions, UriOptions, UrlOptions,
 };
-use crate::rule::{Rule, RuleResult};
+use crate::rule::{LocalizedRule, Rule, RuleResult};
 use crate::traits::{Validate, ValidateRef, ValidateRefAll};
 
 // ============================================================================
@@ -625,6 +625,22 @@ impl ValidateRefAll<str> for Rule<str> {
   }
 }
 
+impl ValidateRef<str> for LocalizedRule<'_, str> {
+  fn validate_ref(&self, value: &str) -> crate::ValidatorResult {
+    self.rule.validate_str_inner(value, self.locale)
+  }
+}
+
+impl ValidateRefAll<str> for LocalizedRule<'_, str> {
+  fn validate_ref_all(&self, value: &str) -> Result<(), crate::Violations> {
+    let mut violations = crate::Violations::default();
+    self
+      .rule
+      .collect_violations_str(value, self.locale, &mut violations);
+    super::into_result(violations)
+  }
+}
+
 impl ValidateRef<String> for Rule<str> {
   fn validate_ref(&self, value: &String) -> crate::ValidatorResult {
     self.validate_str_inner(value, None)
@@ -786,6 +802,25 @@ impl crate::ValidateRefAllAsync<str> for Rule<str> {
 impl crate::ValidateRefAsync<str> for Rule<str> {
   async fn validate_ref_async(&self, value: &str) -> crate::ValidatorResult {
     self.validate_str_async(value).await
+  }
+}
+
+#[cfg(feature = "async")]
+impl crate::ValidateRefAsync<str> for LocalizedRule<'_, str> {
+  async fn validate_ref_async(&self, value: &str) -> crate::ValidatorResult {
+    self.rule.validate_str_async_inner(value, self.locale).await
+  }
+}
+
+#[cfg(feature = "async")]
+impl crate::ValidateRefAllAsync<str> for LocalizedRule<'_, str> {
+  async fn validate_ref_all_async(&self, value: &str) -> Result<(), crate::Violations> {
+    let mut violations = crate::Violations::default();
+    self
+      .rule
+      .collect_violations_str_async(value, self.locale, &mut violations)
+      .await;
+    super::into_result(violations)
   }
 }
 
