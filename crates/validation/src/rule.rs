@@ -871,6 +871,47 @@ impl<T: ?Sized + ToOwned> Rule<T> {
       },
     }
   }
+
+  /// Borrows this rule together with a default locale for its messages.
+  ///
+  /// The returned [`LocalizedRule`] validates like the rule itself, with
+  /// `locale` reaching every message provider that has no locale of its own
+  /// (one set through [`with_locale`](Self::with_locale) or
+  /// [`with_message_provider`](Self::with_message_provider) still wins).
+  /// Unlike `with_locale`, nothing is cloned or rebuilt, so the locale can be
+  /// chosen per call.
+  ///
+  /// # Example
+  ///
+  /// ```rust
+  /// use walrs_validation::{Rule, ValidateRef};
+  ///
+  /// let rule = Rule::<str>::MinLength(3).with_message_provider(
+  ///     |ctx| match ctx.locale {
+  ///         Some("es") => "Mínimo 3 caracteres".to_string(),
+  ///         _ => "Minimum 3 characters".to_string(),
+  ///     },
+  ///     None,
+  /// );
+  ///
+  /// let err = rule.localized(Some("es")).validate_ref("ab").unwrap_err();
+  /// assert_eq!(err.message(), "Mínimo 3 caracteres");
+  ///
+  /// let err = rule.localized(None).validate_ref("ab").unwrap_err();
+  /// assert_eq!(err.message(), "Minimum 3 characters");
+  /// ```
+  pub fn localized<'a>(&'a self, locale: Option<&'a str>) -> LocalizedRule<'a, T> {
+    LocalizedRule { rule: self, locale }
+  }
+}
+
+/// A [`Rule`] borrowed together with a default locale for its messages.
+///
+/// Created by [`Rule::localized`]. Implements the same `ValidateRef*` traits
+/// as the rule it borrows.
+pub struct LocalizedRule<'a, T: ?Sized + ToOwned> {
+  pub(crate) rule: &'a Rule<T>,
+  pub(crate) locale: Option<&'a str>,
 }
 
 // ============================================================================

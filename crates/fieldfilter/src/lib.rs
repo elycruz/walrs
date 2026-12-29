@@ -23,7 +23,6 @@
 //! // `.filter(..)` takes one (possibly composed) filter; `.filters(vec![..])` takes a
 //! // list. Likewise `.rule(..)` / `.rules(vec![..])` and `.try_filter(..)` / `.try_filters(vec![..])`.
 //! let email_field = FieldBuilder::<String>::default()
-//!     .name("email".to_string())
 //!     .filter(FilterOp::Trim.then(FilterOp::Lowercase))
 //!     .rule(Rule::Required.and(Rule::Email(Default::default())))
 //!     .build()
@@ -36,7 +35,6 @@
 //!
 //! // Field with fallible filters
 //! let encoded_field = FieldBuilder::<String>::default()
-//!     .name("data".to_string())
 //!     .try_filters(vec![
 //!         TryFilterOp::TryCustom(Arc::new(|s: String| {
 //!             if s.contains('\0') {

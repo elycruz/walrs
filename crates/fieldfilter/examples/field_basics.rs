@@ -15,7 +15,6 @@ fn main() {
   // Example 1: Simple required field
   println!("1. Simple required field:");
   let username_field = FieldBuilder::<String>::default()
-    .name("username")
     .rule(Rule::Required)
     .build()
     .unwrap();
@@ -35,7 +34,6 @@ fn main() {
   // Example 2: Field with multiple rules using .and() combinator
   println!("\n2. Field with multiple rules:");
   let password_field = FieldBuilder::<String>::default()
-    .name("password")
     .rule(
       Rule::Required
         .and(Rule::MinLength(8))
@@ -59,7 +57,6 @@ fn main() {
   // Example 3: Field with filters
   println!("\n3. Field with filters:");
   let email_field = FieldBuilder::<String>::default()
-    .name("email")
     .rule(Rule::Required.and(Rule::Email(Default::default())))
     .filters(vec![FilterOp::Trim, FilterOp::Lowercase])
     .build()
@@ -73,7 +70,6 @@ fn main() {
 
   // Same filters, composed with `FilterOp::then` and set via `.filter(..)`
   let composed_email_field = FieldBuilder::<String>::default()
-    .name("email")
     .rule(Rule::Required.and(Rule::Email(Default::default())))
     .filter(FilterOp::Trim.then(FilterOp::Lowercase))
     .build()
@@ -94,7 +90,6 @@ fn main() {
   // Example 5: Collecting all violations
   println!("\n5. Collecting all violations:");
   let strict_field = FieldBuilder::<String>::default()
-    .name("code")
     .rule(
       Rule::Required
         .and(Rule::MinLength(5))
@@ -118,7 +113,6 @@ fn main() {
   // Example 6: Break on first failure
   println!("\n6. Break on first failure:");
   let fast_fail_field = FieldBuilder::<String>::default()
-    .name("code")
     .rule(
       Rule::Required
         .and(Rule::MinLength(5))

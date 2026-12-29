@@ -1,6 +1,6 @@
 use std::cmp::Ordering;
 
-use crate::rule::{Rule, RuleResult};
+use crate::rule::{LocalizedRule, Rule, RuleResult};
 use crate::traits::{IsEmpty, Validate, ValidateRef, ValidateRefAll};
 use crate::{ScalarValue, Violation, ViolationType, Violations};
 
@@ -291,6 +291,54 @@ impl ValidateRefAll<char> for Rule<char> {
     self.validate_scalar_all(*value)
   }
 }
+
+/// Implements the `ValidateRef*` traits for a [`LocalizedRule`] over the
+/// scalar types that are not `SteppableValue`.
+macro_rules! impl_localized_scalar {
+  ($($t:ty),+) => {
+    $(
+      impl ValidateRef<$t> for LocalizedRule<'_, $t> {
+        fn validate_ref(&self, value: &$t) -> crate::traits::ValidatorResult {
+          self.rule.validate_scalar_inner(*value, self.locale)
+        }
+      }
+
+      impl ValidateRefAll<$t> for LocalizedRule<'_, $t> {
+        fn validate_ref_all(&self, value: &$t) -> Result<(), Violations> {
+          let mut violations = Violations::default();
+          self
+            .rule
+            .collect_violations_scalar(*value, self.locale, &mut violations);
+          super::into_result(violations)
+        }
+      }
+
+      #[cfg(feature = "async")]
+      impl crate::ValidateRefAsync<$t> for LocalizedRule<'_, $t> {
+        async fn validate_ref_async(&self, value: &$t) -> crate::ValidatorResult {
+          self
+            .rule
+            .validate_scalar_async_inner(*value, self.locale)
+            .await
+        }
+      }
+
+      #[cfg(feature = "async")]
+      impl crate::ValidateRefAllAsync<$t> for LocalizedRule<'_, $t> {
+        async fn validate_ref_all_async(&self, value: &$t) -> Result<(), Violations> {
+          let mut violations = Violations::default();
+          self
+            .rule
+            .collect_violations_scalar_async(*value, self.locale, &mut violations)
+            .await;
+          super::into_result(violations)
+        }
+      }
+    )+
+  };
+}
+
+impl_localized_scalar!(bool, char);
 
 impl Validate<Option<bool>> for Rule<bool> {
   fn validate(&self, value: Option<bool>) -> crate::traits::ValidatorResult {

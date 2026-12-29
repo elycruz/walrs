@@ -8,18 +8,6 @@ use walrs_validation::{Rule, ValidateAsync, ValidateRefAsync, Violation, Violati
 // Helper: a simple async validator closure
 // ---------------------------------------------------------------------------
 
-fn async_is_not_banned(banned: &'static str) -> Rule<str> {
-  Rule::custom_async(Arc::new(move |value: &str| {
-    Box::pin(async move {
-      if value == banned {
-        Err(Violation::new(ViolationType::CustomError, "banned value"))
-      } else {
-        Ok(())
-      }
-    })
-  }))
-}
-
 fn async_str_is_not_banned(banned: &'static str) -> Rule<str> {
   Rule::custom_async(Arc::new(move |value: &str| {
     Box::pin(async move {

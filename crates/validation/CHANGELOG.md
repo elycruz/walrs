@@ -14,6 +14,14 @@ Initial crates.io release. The notes below describe changes that landed on
 - Minimum supported Rust version is 1.89.
 - Dropped the unused `thiserror` dependency.
 
+### Added — [issue #330](https://github.com/elycruz/walrs/issues/330)
+
+- `Rule::localized(locale)` returns a `LocalizedRule`: the rule borrowed
+  together with a default locale for its message providers. It implements
+  `ValidateRef`, `ValidateRefAll` and their async counterparts for the same
+  types as `Rule`, so a locale can be chosen per call without cloning the rule.
+  A locale set on the rule itself (`with_locale`) still wins.
+
 ### Added — [issue #326](https://github.com/elycruz/walrs/issues/326)
 
 - `ValidateRefAll<T>` and, under the `async` feature, `ValidateRefAllAsync<T>`:

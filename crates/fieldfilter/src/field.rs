@@ -1,19 +1,18 @@
 //! Field validation configuration.
 //!
 //! This module provides the `Field<T>` struct for defining validation and filtering
-//! rules for a single form field. It replaces the old `Input`/`RefInput` API with
-//! a unified, serializable design.
+//! rules for a single form field, in a serializable form.
 
 use serde::{Deserialize, Serialize};
 use std::borrow::{Borrow, Cow};
-use walrs_filter::{FilterError, FilterOp, TryFilterOp};
+use walrs_filter::{Filter, FilterError, FilterOp, TryFilter, TryFilterOp};
 #[allow(deprecated)]
-use walrs_validation::{Rule, ValidateRef, ValidateRefAll, Violation, Violations};
+use walrs_validation::{Rule, Validate, ValidateRef, ValidateRefAll, Violation, Violations};
 
 #[cfg(feature = "async")]
 use std::future::Future;
 #[cfg(feature = "async")]
-use walrs_validation::{ValidateRefAllAsync, ValidateRefAsync};
+use walrs_validation::{ValidateAsync, ValidateRefAllAsync, ValidateRefAsync};
 
 mod sealed {
   pub trait Sealed {}
@@ -40,19 +39,29 @@ pub trait FieldValue: Clone + Borrow<<Self as FieldValue>::Ref> + sealed::Sealed
   #[doc(hidden)]
   fn try_apply_filter(filter: &TryFilterOp<Self>, value: Self) -> Result<Self, FilterError>;
 
-  /// Validates against `rule`, stopping at the first violation.
+  /// Validates against `rule`, stopping at the first violation. `locale` is
+  /// the default locale for the rule's messages.
   #[doc(hidden)]
-  fn validate_rule(rule: &Rule<Self::Ref>, value: &Self::Ref) -> Result<(), Violation>;
+  fn validate_rule(
+    rule: &Rule<Self::Ref>,
+    locale: Option<&str>,
+    value: &Self::Ref,
+  ) -> Result<(), Violation>;
 
   /// Validates against `rule`, collecting every violation.
   #[doc(hidden)]
-  fn validate_rule_all(rule: &Rule<Self::Ref>, value: &Self::Ref) -> Result<(), Violations>;
+  fn validate_rule_all(
+    rule: &Rule<Self::Ref>,
+    locale: Option<&str>,
+    value: &Self::Ref,
+  ) -> Result<(), Violations>;
 
   /// Async counterpart of [`validate_rule`](Self::validate_rule).
   #[cfg(feature = "async")]
   #[doc(hidden)]
   fn validate_rule_async(
     rule: &Rule<Self::Ref>,
+    locale: Option<&str>,
     value: &Self::Ref,
   ) -> impl Future<Output = Result<(), Violation>> + Send;
 
@@ -61,6 +70,7 @@ pub trait FieldValue: Clone + Borrow<<Self as FieldValue>::Ref> + sealed::Sealed
   #[doc(hidden)]
   fn validate_rule_all_async(
     rule: &Rule<Self::Ref>,
+    locale: Option<&str>,
     value: &Self::Ref,
   ) -> impl Future<Output = Result<(), Violations>> + Send;
 }
@@ -85,28 +95,34 @@ impl FieldValue for String {
     filter.try_apply(value)
   }
 
-  fn validate_rule(rule: &Rule<str>, value: &str) -> Result<(), Violation> {
-    rule.validate_ref(value)
+  fn validate_rule(rule: &Rule<str>, locale: Option<&str>, value: &str) -> Result<(), Violation> {
+    rule.localized(locale).validate_ref(value)
   }
 
-  fn validate_rule_all(rule: &Rule<str>, value: &str) -> Result<(), Violations> {
-    rule.validate_ref_all(value)
+  fn validate_rule_all(
+    rule: &Rule<str>,
+    locale: Option<&str>,
+    value: &str,
+  ) -> Result<(), Violations> {
+    rule.localized(locale).validate_ref_all(value)
   }
 
   #[cfg(feature = "async")]
-  fn validate_rule_async(
+  async fn validate_rule_async(
     rule: &Rule<str>,
+    locale: Option<&str>,
     value: &str,
-  ) -> impl Future<Output = Result<(), Violation>> + Send {
-    rule.validate_ref_async(value)
+  ) -> Result<(), Violation> {
+    rule.localized(locale).validate_ref_async(value).await
   }
 
   #[cfg(feature = "async")]
-  fn validate_rule_all_async(
+  async fn validate_rule_all_async(
     rule: &Rule<str>,
+    locale: Option<&str>,
     value: &str,
-  ) -> impl Future<Output = Result<(), Violations>> + Send {
-    rule.validate_ref_all_async(value)
+  ) -> Result<(), Violations> {
+    rule.localized(locale).validate_ref_all_async(value).await
   }
 }
 
@@ -130,28 +146,38 @@ macro_rules! impl_field_value_scalar {
           filter.try_apply(value)
         }
 
-        fn validate_rule(rule: &Rule<Self>, value: &Self) -> Result<(), Violation> {
-          rule.validate_ref(value)
+        fn validate_rule(
+          rule: &Rule<Self>,
+          locale: Option<&str>,
+          value: &Self,
+        ) -> Result<(), Violation> {
+          rule.localized(locale).validate_ref(value)
         }
 
-        fn validate_rule_all(rule: &Rule<Self>, value: &Self) -> Result<(), Violations> {
-          rule.validate_ref_all(value)
+        fn validate_rule_all(
+          rule: &Rule<Self>,
+          locale: Option<&str>,
+          value: &Self,
+        ) -> Result<(), Violations> {
+          rule.localized(locale).validate_ref_all(value)
         }
 
         #[cfg(feature = "async")]
-        fn validate_rule_async(
+        async fn validate_rule_async(
           rule: &Rule<Self>,
+          locale: Option<&str>,
           value: &Self,
-        ) -> impl Future<Output = Result<(), Violation>> + Send {
-          rule.validate_ref_async(value)
+        ) -> Result<(), Violation> {
+          rule.localized(locale).validate_ref_async(value).await
         }
 
         #[cfg(feature = "async")]
-        fn validate_rule_all_async(
+        async fn validate_rule_all_async(
           rule: &Rule<Self>,
+          locale: Option<&str>,
           value: &Self,
-        ) -> impl Future<Output = Result<(), Violations>> + Send {
-          rule.validate_ref_all_async(value)
+        ) -> Result<(), Violations> {
+          rule.localized(locale).validate_ref_all_async(value).await
         }
       }
     )+
@@ -164,14 +190,16 @@ impl_field_value_scalar!(
 
 /// Validation configuration for a single field.
 ///
-/// `Field<T>` provides a unified API for field validation and filtering,
-/// replacing the old `Input`/`RefInput` split. It supports:
+/// `Field<T>` provides a unified API for field validation and filtering.
+/// It supports:
 ///
 /// - Rule-based validation using the `Rule` enum (`Rule<str>` for `Field<String>`)
 /// - String and scalar values: `String`, the integer and float primitives, `bool`, `char`
 /// - Filter-based transformation using the `FilterOp<T>` enum
 /// - Fallible filter-based transformation using the `TryFilterOp<T>` enum
-/// - Builder pattern via `FieldBuilder`
+/// - Builder pattern via `FieldBuilder` (see [`Field::builder`]). Every setting
+///   has a default, so `build()` cannot fail: its error type is
+///   [`Infallible`](std::convert::Infallible).
 /// - JSON/YAML serialization for config-driven forms
 ///
 /// # Example
@@ -183,15 +211,13 @@ impl_field_value_scalar!(
 /// use std::sync::Arc;
 ///
 /// // Simple field with just a rule (no filters)
-/// let field = FieldBuilder::<String>::default()
-///     .name("username")
+/// let field = Field::<String>::builder()
 ///     .rule(Rule::Required)
 ///     .build()
 ///     .unwrap();
 ///
 /// // Field with infallible and fallible filters
 /// let field = FieldBuilder::<String>::default()
-///     .name("encoded_data")
 ///     .filters(vec![FilterOp::Trim])
 ///     .try_filters(vec![
 ///         TryFilterOp::TryCustom(Arc::new(|s: String| {
@@ -210,18 +236,24 @@ impl_field_value_scalar!(
 /// assert!(field.sanitize("  \0bad  ".to_string()).is_err());
 /// ```
 #[derive(Clone, Debug, Serialize, Deserialize, Builder)]
-#[builder(setter(into, strip_option), default)]
+#[builder(
+  setter(into, strip_option),
+  default,
+  build_fn(error = "std::convert::Infallible")
+)]
 #[serde(bound(serialize = "T: Serialize", deserialize = "T: Deserialize<'de>"))]
 pub struct Field<T>
 where
   T: FieldValue,
 {
-  /// Optional field name for error reporting.
-  #[serde(skip_serializing_if = "Option::is_none")]
-  #[builder(default = "None")]
-  pub name: Option<Cow<'static, str>>,
-
   /// Optional locale for localized error messages.
+  ///
+  /// Passed to the rule's message providers as
+  /// [`MessageContext::locale`](walrs_validation::MessageContext) on every
+  /// `validate*` / `sanitize*` call. A locale set on the rule itself
+  /// ([`Rule::with_locale`]) takes precedence. Violations produced by a
+  /// failing fallible filter carry the [`FilterError`] text and are not
+  /// localized.
   #[serde(skip_serializing_if = "Option::is_none")]
   #[builder(default = "None")]
   pub locale: Option<Cow<'static, str>>,
@@ -254,8 +286,45 @@ where
   #[builder(default = "None")]
   pub try_filter: Option<TryFilterOp<T>>,
 
-  /// When true (the default), validation stops at the first violation. When
-  /// false, every violation of the rule is collected and returned.
+  /// Whether validation stops at the first violation (`true`, the default) or
+  /// collects every violation of the rule (`false`).
+  ///
+  /// - **Applies to** the inherent `validate*` and `sanitize*` methods,
+  ///   including the `_ref`, `_option` and `_async` forms. They always return
+  ///   [`Violations`]: one entry when `true`, every failing part of the rule
+  ///   when `false`.
+  /// - **Only matters for composed rules** ([`Rule::All`], [`Rule::and`],
+  ///   [`FieldBuilder::rules`]). A single rule yields at most one violation
+  ///   either way, and [`Rule::Any`] reports its violations only when every
+  ///   alternative fails.
+  /// - **Does not affect filters.** In `sanitize*`, a failing fallible filter
+  ///   returns its one violation and the rule is not run, whatever the value.
+  /// - **Does not affect the trait impls.** [`ValidateRef`] / [`Validate`]
+  ///   always return the first violation and [`ValidateRefAll`] always returns
+  ///   all of them, as do their async counterparts.
+  /// - **Serialized as** `"break_on_failure"`; when the key is omitted it
+  ///   deserializes to `true`.
+  ///
+  /// This is unrelated to `#[fieldset(break_on_failure)]` on
+  /// `#[derive(Fieldset)]`, which stops at the first *field* with violations.
+  ///
+  /// # Example
+  ///
+  /// ```rust
+  /// use walrs_fieldfilter::{Field, Rule};
+  ///
+  /// let build = |break_on_failure: bool| {
+  ///     Field::<String>::builder()
+  ///         .rules(vec![Rule::MinLength(5), Rule::Email(Default::default())])
+  ///         .break_on_failure(break_on_failure)
+  ///         .build()
+  ///         .unwrap()
+  /// };
+  ///
+  /// // "a" is too short and is not an email address.
+  /// assert_eq!(build(true).validate_ref("a").unwrap_err().len(), 1);
+  /// assert_eq!(build(false).validate_ref("a").unwrap_err().len(), 2);
+  /// ```
   #[serde(default = "default_break_on_failure")]
   #[builder(default = "true")]
   pub break_on_failure: bool,
@@ -269,7 +338,6 @@ fn default_break_on_failure() -> bool {
 impl<T: FieldValue> Default for Field<T> {
   fn default() -> Self {
     Self {
-      name: None,
       locale: None,
       rule: None,
       filter: None,
@@ -286,8 +354,7 @@ where
   TryFilterOp<T>: PartialEq,
 {
   fn eq(&self, other: &Self) -> bool {
-    self.name == other.name
-      && self.locale == other.locale
+    self.locale == other.locale
       && self.rule == other.rule
       && self.filter == other.filter
       && self.try_filter == other.try_filter
@@ -371,21 +438,24 @@ impl<T: FieldValue> FieldBuilder<T> {
 }
 
 impl<T: FieldValue> Field<T> {
-  /// Bakes the stored locale into the rule so that subsequent
-  /// `validate_ref` calls avoid cloning the rule.
+  /// Returns a [`FieldBuilder`] with every setting at its default.
   ///
-  /// After this call `locale` is `None` and the rule carries the locale
-  /// internally via [`Rule::WithMessage`].
+  /// Shorthand for `FieldBuilder::<T>::default()`.
   ///
-  /// This is an opt-in performance optimisation — calling code that never
-  /// sets a locale is unaffected.
-  pub fn apply_locale(&mut self) {
-    if let Some(locale) = &self.locale
-      && let Some(rule) = self.rule.take()
-    {
-      self.rule = Some(rule.with_locale(locale.as_ref()));
-      self.locale = None;
-    }
+  /// # Example
+  ///
+  /// ```rust
+  /// use walrs_fieldfilter::{Field, Rule};
+  ///
+  /// let field = Field::<String>::builder()
+  ///     .rule(Rule::MinLength(3))
+  ///     .build()
+  ///     .unwrap();
+  ///
+  /// assert!(field.validate_ref("abc").is_ok());
+  /// ```
+  pub fn builder() -> FieldBuilder<T> {
+    FieldBuilder::default()
   }
 }
 
@@ -446,17 +516,15 @@ impl<T: FieldValue> Field<T> {
   /// Returns `Ok(filtered_value)` if all filters succeed, or `Err(Violations)` with
   /// the filter error converted to a `Violation`.
   pub fn try_filter(&self, value: T) -> Result<T, Violations> {
+    self.try_filter_raw(value).map_err(Violations::from)
+  }
+
+  /// Applies the fallible filter, keeping the [`FilterError`].
+  fn try_filter_raw(&self, value: T) -> Result<T, FilterError> {
     match &self.try_filter {
-      Some(try_filter) => {
-        let mut result = value;
-        for f in try_filter_steps(try_filter) {
-          result = T::try_apply_filter(f, result).map_err(|e| -> Violations {
-            let violation: Violation = e.into();
-            Violations::new(vec![violation])
-          })?;
-        }
-        Ok(result)
-      }
+      Some(try_filter) => try_filter_steps(try_filter)
+        .iter()
+        .try_fold(value, |v, f| T::try_apply_filter(f, v)),
       None => Ok(value),
     }
   }
@@ -468,8 +536,7 @@ impl<T: FieldValue> Field<T> {
   ///
   /// Returns `Ok(())` if the rule passes, or `Err(Violations)` with the first
   /// violation — or every violation when `break_on_failure` is `false`.
-  /// If the field has a locale set, it is applied to the rule for internationalized
-  /// error messages.
+  /// If the field has a locale set, the rule's message providers receive it.
   ///
   /// # Example
   ///
@@ -488,23 +555,10 @@ impl<T: FieldValue> Field<T> {
   /// ```
   pub fn validate_ref(&self, value: &T::Ref) -> Result<(), Violations> {
     match &self.rule {
-      Some(rule) => {
-        // Apply locale to rule if set, then validate via trait method
-        // @todo `locale` should be set directly on `rule`.
-        let localized;
-        let rule = match &self.locale {
-          Some(locale) => {
-            localized = rule.clone().with_locale(locale.as_ref());
-            &localized
-          }
-          None => rule,
-        };
-        if self.break_on_failure {
-          T::validate_rule(rule, value).map_err(Violations::from)
-        } else {
-          T::validate_rule_all(rule, value)
-        }
+      Some(rule) if self.break_on_failure => {
+        T::validate_rule(rule, self.locale.as_deref(), value).map_err(Violations::from)
       }
+      Some(rule) => T::validate_rule_all(rule, self.locale.as_deref(), value),
       None => Ok(()),
     }
   }
@@ -518,6 +572,11 @@ impl<T: FieldValue> Field<T> {
   ///
   /// Applies infallible filters first, then fallible filters, then validates.
   /// Returns `Ok(filtered_value)` if all steps pass, or `Err(Violations)`.
+  ///
+  /// A failing fallible filter returns its single violation without running
+  /// the rule. Otherwise the rule's violations follow
+  /// [`break_on_failure`](Self::break_on_failure): the first one, or all of
+  /// them when it is `false`.
   pub fn sanitize(&self, value: T) -> Result<T, Violations> {
     let filtered = self.try_filter(self.filter(value))?;
     self.validate_ref(filtered.borrow())?;
@@ -530,6 +589,128 @@ impl<T: FieldValue> Field<T> {
   /// avoiding the need for the caller to allocate an owned value up-front.
   pub fn sanitize_ref(&self, value: &T::Ref) -> Result<T, Violations> {
     self.sanitize(value.to_owned())
+  }
+
+  /// Validate an optional value.
+  ///
+  /// `Some` is validated like [`validate_ref`](Self::validate_ref). `None`
+  /// passes unless the rule requires a value ([`Rule::requires_value`]), in
+  /// which case a value-missing violation is returned.
+  ///
+  /// # Example
+  ///
+  /// ```rust
+  /// use walrs_fieldfilter::{Field, Rule};
+  ///
+  /// let nickname = Field::<String>::builder()
+  ///     .rule(Rule::MinLength(3))
+  ///     .build()
+  ///     .unwrap();
+  /// assert!(nickname.validate_option(None).is_ok());
+  /// assert!(nickname.validate_option(Some("ab")).is_err());
+  ///
+  /// let email = Field::<String>::builder()
+  ///     .rules(vec![Rule::Required, Rule::Email(Default::default())])
+  ///     .build()
+  ///     .unwrap();
+  /// assert!(email.validate_option(None).is_err());
+  /// ```
+  pub fn validate_option(&self, value: Option<&T::Ref>) -> Result<(), Violations> {
+    match value {
+      Some(value) => self.validate_ref(value),
+      None => self.validate_missing(),
+    }
+  }
+
+  /// Filter and validate an optional value.
+  ///
+  /// `Some` goes through [`sanitize`](Self::sanitize). For `None` the filters
+  /// are skipped and the result is `Ok(None)`, unless the rule requires a
+  /// value.
+  ///
+  /// # Example
+  ///
+  /// ```rust
+  /// use walrs_fieldfilter::{Field, FilterOp, Rule};
+  ///
+  /// let field = Field::<String>::builder()
+  ///     .filter(FilterOp::Trim)
+  ///     .rule(Rule::MinLength(3))
+  ///     .build()
+  ///     .unwrap();
+  ///
+  /// assert_eq!(field.sanitize_option(None).unwrap(), None);
+  /// assert_eq!(
+  ///     field.sanitize_option(Some("  abc  ".to_string())).unwrap(),
+  ///     Some("abc".to_string())
+  /// );
+  /// ```
+  pub fn sanitize_option(&self, value: Option<T>) -> Result<Option<T>, Violations> {
+    match value {
+      Some(value) => self.sanitize(value).map(Some),
+      None => self.validate_missing().map(|()| None),
+    }
+  }
+
+  /// The result of validating an absent value.
+  fn validate_missing(&self) -> Result<(), Violations> {
+    match &self.rule {
+      Some(rule) if rule.requires_value() => Err(Violation::value_missing().into()),
+      _ => Ok(()),
+    }
+  }
+}
+
+// ============================================================================
+// Trait implementations
+// ============================================================================
+
+/// Same as [`Field::filter`].
+impl<T: FieldValue> Filter<T> for Field<T> {
+  type Output = T;
+
+  fn filter(&self, value: T) -> T {
+    Field::filter(self, value)
+  }
+}
+
+/// Applies the fallible filter like [`Field::try_filter`], but returns the
+/// [`FilterError`] itself rather than converting it to `Violations`.
+impl<T: FieldValue> TryFilter<T> for Field<T> {
+  type Output = T;
+
+  fn try_filter(&self, value: T) -> Result<T, FilterError> {
+    self.try_filter_raw(value)
+  }
+}
+
+/// Returns the first violation only, whatever
+/// [`break_on_failure`](Field::break_on_failure) says; use [`ValidateRefAll`]
+/// for every violation.
+impl<T: FieldValue> ValidateRef<T::Ref> for Field<T> {
+  fn validate_ref(&self, value: &T::Ref) -> Result<(), Violation> {
+    match &self.rule {
+      Some(rule) => T::validate_rule(rule, self.locale.as_deref(), value),
+      None => Ok(()),
+    }
+  }
+}
+
+/// Same as [`ValidateRef`] for an owned value.
+impl<T: FieldValue> Validate<T> for Field<T> {
+  fn validate(&self, value: T) -> Result<(), Violation> {
+    ValidateRef::validate_ref(self, value.borrow())
+  }
+}
+
+/// Returns every violation, whatever
+/// [`break_on_failure`](Field::break_on_failure) says.
+impl<T: FieldValue> ValidateRefAll<T::Ref> for Field<T> {
+  fn validate_ref_all(&self, value: &T::Ref) -> Result<(), Violations> {
+    match &self.rule {
+      Some(rule) => T::validate_rule_all(rule, self.locale.as_deref(), value),
+      None => Ok(()),
+    }
   }
 }
 
@@ -545,23 +726,12 @@ impl<T: FieldValue> Field<T> {
   /// `Rule::CustomAsync` validators.
   pub async fn validate_ref_async(&self, value: &T::Ref) -> Result<(), Violations> {
     match &self.rule {
-      Some(rule) => {
-        let localized;
-        let rule = match &self.locale {
-          Some(locale) => {
-            localized = rule.clone().with_locale(locale.as_ref());
-            &localized
-          }
-          None => rule,
-        };
-        if self.break_on_failure {
-          T::validate_rule_async(rule, value)
-            .await
-            .map_err(Violations::from)
-        } else {
-          T::validate_rule_all_async(rule, value).await
-        }
+      Some(rule) if self.break_on_failure => {
+        T::validate_rule_async(rule, self.locale.as_deref(), value)
+          .await
+          .map_err(Violations::from)
       }
+      Some(rule) => T::validate_rule_all_async(rule, self.locale.as_deref(), value).await,
       None => Ok(()),
     }
   }
@@ -584,6 +754,64 @@ impl<T: FieldValue> Field<T> {
   pub async fn sanitize_ref_async(&self, value: &T::Ref) -> Result<T, Violations> {
     self.sanitize_async(value.to_owned()).await
   }
+
+  /// Async counterpart of [`validate_option`](Self::validate_option).
+  pub async fn validate_option_async(&self, value: Option<&T::Ref>) -> Result<(), Violations> {
+    match value {
+      Some(value) => self.validate_ref_async(value).await,
+      None => self.validate_missing(),
+    }
+  }
+
+  /// Async counterpart of [`sanitize_option`](Self::sanitize_option).
+  pub async fn sanitize_option_async(&self, value: Option<T>) -> Result<Option<T>, Violations> {
+    match value {
+      Some(value) => self.sanitize_async(value).await.map(Some),
+      None => self.validate_missing().map(|()| None),
+    }
+  }
+}
+
+/// Async counterpart of the [`ValidateRef`] impl: first violation only.
+#[cfg(feature = "async")]
+impl<T> ValidateRefAsync<T::Ref> for Field<T>
+where
+  T: FieldValue + Sync,
+  T::Ref: Sync,
+{
+  async fn validate_ref_async(&self, value: &T::Ref) -> Result<(), Violation> {
+    match &self.rule {
+      Some(rule) => T::validate_rule_async(rule, self.locale.as_deref(), value).await,
+      None => Ok(()),
+    }
+  }
+}
+
+/// Async counterpart of the [`Validate`] impl: first violation only.
+#[cfg(feature = "async")]
+impl<T> ValidateAsync<T> for Field<T>
+where
+  T: FieldValue + Send + Sync,
+  T::Ref: Sync,
+{
+  async fn validate_async(&self, value: T) -> Result<(), Violation> {
+    ValidateRefAsync::validate_ref_async(self, value.borrow()).await
+  }
+}
+
+/// Async counterpart of the [`ValidateRefAll`] impl: every violation.
+#[cfg(feature = "async")]
+impl<T> ValidateRefAllAsync<T::Ref> for Field<T>
+where
+  T: FieldValue + Sync,
+  T::Ref: Sync,
+{
+  async fn validate_ref_all_async(&self, value: &T::Ref) -> Result<(), Violations> {
+    match &self.rule {
+      Some(rule) => T::validate_rule_all_async(rule, self.locale.as_deref(), value).await,
+      None => Ok(()),
+    }
+  }
 }
 
 #[cfg(test)]
@@ -596,7 +824,6 @@ mod tests {
   #[test]
   fn test_field_builder_defaults() {
     let field = FieldBuilder::<String>::default().build().unwrap();
-    assert_eq!(field.name, None);
     assert!(field.rule.is_none());
     assert!(field.filter.is_none());
   }
@@ -604,13 +831,11 @@ mod tests {
   #[test]
   fn test_field_builder_with_values() {
     let field = FieldBuilder::<String>::default()
-      .name("email")
       .rule(Rule::Required.and(Rule::MinLength(5)))
       .filters(vec![FilterOp::Trim])
       .build()
       .unwrap();
 
-    assert_eq!(field.name.as_deref(), Some("email"));
     assert!(field.rule.is_some());
     assert_eq!(field.filter, Some(FilterOp::Chain(vec![FilterOp::Trim])));
   }
@@ -748,13 +973,11 @@ mod tests {
   #[test]
   fn test_field_serialization() {
     let field = FieldBuilder::<String>::default()
-      .name("username")
       .rule(Rule::Required)
       .build()
       .unwrap();
 
     let json = serde_json::to_string(&field).unwrap();
-    assert!(json.contains("username"));
     assert!(json.contains("required")); // lowercase due to serde rename_all
   }
 
@@ -945,51 +1168,6 @@ mod tests {
   fn test_string_field_sanitize_ref_no_filters_no_rule() {
     let field = FieldBuilder::<String>::default().build().unwrap();
     assert_eq!(field.sanitize_ref("hello").unwrap(), "hello");
-  }
-
-  // ====================================================================
-  // apply_locale tests
-  // ====================================================================
-
-  #[test]
-  fn test_apply_locale_bakes_into_rule() {
-    let mut field = FieldBuilder::<String>::default()
-      .locale("es")
-      .rule(Rule::Required)
-      .build()
-      .unwrap();
-
-    assert!(field.locale.is_some());
-    field.apply_locale();
-    assert!(field.locale.is_none());
-    // Rule still validates correctly
-    assert!(field.validate_ref("").is_err());
-    assert!(field.validate_ref("hello").is_ok());
-  }
-
-  #[test]
-  fn test_apply_locale_no_op_without_locale() {
-    let mut field = FieldBuilder::<String>::default()
-      .rule(Rule::Required)
-      .build()
-      .unwrap();
-
-    let rule_before = field.rule.clone();
-    field.apply_locale();
-    assert_eq!(field.rule, rule_before);
-  }
-
-  #[test]
-  fn test_apply_locale_no_op_without_rule() {
-    let mut field = FieldBuilder::<String>::default()
-      .locale("es")
-      .build()
-      .unwrap();
-
-    field.apply_locale();
-    // locale preserved when rule is None
-    assert!(field.locale.is_some());
-    assert!(field.rule.is_none());
   }
 }
 
@@ -1258,5 +1436,281 @@ mod builder_filter_tests {
     );
     let back: Field<String> = serde_json::from_value(json).unwrap();
     assert_eq!(back, field);
+  }
+}
+
+#[cfg(test)]
+mod option_locale_trait_tests {
+  use super::*;
+  use walrs_validation::ViolationType;
+
+  /// A rule whose message names the locale it was resolved with.
+  fn locale_echo<T: ?Sized + ToOwned>(rule: Rule<T>) -> Rule<T> {
+    rule.with_message_provider(
+      |ctx| format!("locale={}", ctx.locale.unwrap_or("none")),
+      None,
+    )
+  }
+
+  fn first_message(result: Result<(), Violations>) -> String {
+    result
+      .unwrap_err()
+      .iter()
+      .next()
+      .unwrap()
+      .message()
+      .to_string()
+  }
+
+  // ---- builder ----
+
+  #[test]
+  fn test_builder_shortcut_matches_field_builder_default() {
+    let via_shortcut = Field::<String>::builder().rule(Rule::Required).build();
+    let via_default = FieldBuilder::<String>::default()
+      .rule(Rule::Required)
+      .build();
+    assert_eq!(via_shortcut.unwrap(), via_default.unwrap());
+  }
+
+  #[test]
+  fn test_removed_name_key_is_ignored_when_deserializing() {
+    let field: Field<String> =
+      serde_json::from_str(r#"{"name":"email","rule":{"type":"required"}}"#).unwrap();
+    assert_eq!(field.rule, Some(Rule::Required));
+  }
+
+  // ---- locale ----
+
+  #[test]
+  fn test_locale_reaches_message_provider_fail_fast_and_collect_all() {
+    for break_on_failure in [true, false] {
+      let field = Field::<String>::builder()
+        .locale("es")
+        .rule(locale_echo(Rule::MinLength(3)))
+        .break_on_failure(break_on_failure)
+        .build()
+        .unwrap();
+      assert_eq!(first_message(field.validate_ref("ab")), "locale=es");
+    }
+  }
+
+  #[test]
+  fn test_no_locale_leaves_message_provider_without_one() {
+    let field = Field::<i64>::builder()
+      .rule(locale_echo(Rule::Min(3)))
+      .build()
+      .unwrap();
+    assert_eq!(first_message(field.validate(1)), "locale=none");
+  }
+
+  #[test]
+  fn test_locale_reaches_scalar_rules() {
+    let number = Field::<i64>::builder()
+      .locale("fr")
+      .rule(locale_echo(Rule::Min(3)))
+      .build()
+      .unwrap();
+    assert_eq!(first_message(number.validate(1)), "locale=fr");
+
+    let flag = Field::<char>::builder()
+      .locale("fr")
+      .rule(locale_echo(Rule::Equals('a')))
+      .break_on_failure(false)
+      .build()
+      .unwrap();
+    assert_eq!(first_message(flag.validate('b')), "locale=fr");
+  }
+
+  #[test]
+  fn test_rule_own_locale_wins_over_field_locale() {
+    let field = Field::<String>::builder()
+      .locale("es")
+      .rule(locale_echo(Rule::MinLength(3)).with_locale("de"))
+      .build()
+      .unwrap();
+    assert_eq!(first_message(field.validate_ref("ab")), "locale=de");
+  }
+
+  #[test]
+  fn test_filter_error_violation_is_not_localized() {
+    let field = Field::<String>::builder()
+      .locale("es")
+      .try_filter(TryFilterOp::ToInt)
+      .build()
+      .unwrap();
+    let with_locale = first_message(field.sanitize_ref("abc").map(|_| ()));
+
+    let plain = Field::<String>::builder()
+      .try_filter(TryFilterOp::ToInt)
+      .build()
+      .unwrap();
+    assert_eq!(
+      with_locale,
+      first_message(plain.sanitize_ref("abc").map(|_| ()))
+    );
+  }
+
+  // ---- Option ----
+
+  #[test]
+  fn test_validate_option_none_passes_unless_required() {
+    let optional = Field::<String>::builder()
+      .rule(Rule::MinLength(3))
+      .build()
+      .unwrap();
+    assert!(optional.validate_option(None).is_ok());
+    assert!(optional.validate_option(Some("abc")).is_ok());
+    assert!(optional.validate_option(Some("ab")).is_err());
+
+    let no_rule = Field::<String>::builder().build().unwrap();
+    assert!(no_rule.validate_option(None).is_ok());
+  }
+
+  #[test]
+  fn test_validate_option_none_fails_when_required() {
+    let required = Field::<String>::builder()
+      .rules(vec![Rule::Required, Rule::MinLength(3)])
+      .build()
+      .unwrap();
+    let violations = required.validate_option(None).unwrap_err();
+    assert_eq!(violations.len(), 1);
+    assert_eq!(
+      violations.iter().next().unwrap().violation_type(),
+      ViolationType::ValueMissing
+    );
+    assert!(required.validate_option(Some("abc")).is_ok());
+  }
+
+  #[test]
+  fn test_validate_option_scalar() {
+    let field = Field::<i64>::builder().rule(Rule::Min(1)).build().unwrap();
+    assert!(field.validate_option(None).is_ok());
+    assert!(field.validate_option(Some(&1)).is_ok());
+    assert!(field.validate_option(Some(&0)).is_err());
+
+    let required = Field::<i64>::builder()
+      .rule(Rule::Required)
+      .build()
+      .unwrap();
+    assert!(required.validate_option(None).is_err());
+  }
+
+  #[test]
+  fn test_sanitize_option_skips_filters_for_none() {
+    let field = Field::<String>::builder()
+      .filter(FilterOp::Trim)
+      // Would fail if it ever ran on a missing value.
+      .try_filter(TryFilterOp::ToInt)
+      .build()
+      .unwrap();
+    assert_eq!(field.sanitize_option(None).unwrap(), None);
+    assert_eq!(
+      field.sanitize_option(Some(" 042 ".to_string())).unwrap(),
+      Some("42".to_string())
+    );
+    assert!(field.sanitize_option(Some("abc".to_string())).is_err());
+  }
+
+  #[test]
+  fn test_sanitize_option_none_fails_when_required() {
+    let field = Field::<i64>::builder()
+      .filter(FilterOp::Clamp { min: 0, max: 10 })
+      .rule(Rule::Required)
+      .build()
+      .unwrap();
+    assert!(field.sanitize_option(None).is_err());
+    assert_eq!(field.sanitize_option(Some(99)).unwrap(), Some(10));
+  }
+
+  // ---- traits ----
+
+  fn filter_with<F: Filter<String, Output = String>>(f: &F, value: &str) -> String {
+    f.filter(value.to_string())
+  }
+
+  fn try_filter_with<F: TryFilter<String, Output = String>>(
+    f: &F,
+    value: &str,
+  ) -> Result<String, FilterError> {
+    f.try_filter(value.to_string())
+  }
+
+  fn first_violation<V: ValidateRef<str>>(v: &V, value: &str) -> Result<(), Violation> {
+    v.validate_ref(value)
+  }
+
+  fn all_violations<V: ValidateRefAll<str>>(v: &V, value: &str) -> Result<(), Violations> {
+    v.validate_ref_all(value)
+  }
+
+  fn validate_owned<V: Validate<i64>>(v: &V, value: i64) -> Result<(), Violation> {
+    v.validate(value)
+  }
+
+  #[test]
+  fn test_field_is_a_filter() {
+    let field = Field::<String>::builder()
+      .filters(vec![FilterOp::Trim, FilterOp::Lowercase])
+      .build()
+      .unwrap();
+    assert_eq!(filter_with(&field, "  HI  "), "hi");
+    assert_eq!(filter_with(&Field::<String>::default(), " x "), " x ");
+  }
+
+  #[test]
+  fn test_field_is_a_try_filter_returning_filter_error() {
+    let field = Field::<String>::builder()
+      // Not applied by `TryFilter`: only the fallible filter runs.
+      .filter(FilterOp::Uppercase)
+      .try_filters(vec![FilterOp::Trim.into(), TryFilterOp::ToInt])
+      .build()
+      .unwrap();
+    assert_eq!(try_filter_with(&field, " 042 ").unwrap(), "42");
+    let err: FilterError = try_filter_with(&field, "abc").unwrap_err();
+    assert!(!err.message().is_empty());
+    assert_eq!(
+      try_filter_with(&Field::<String>::default(), "abc").unwrap(),
+      "abc"
+    );
+  }
+
+  #[test]
+  fn test_validation_traits_ignore_break_on_failure() {
+    for break_on_failure in [true, false] {
+      let field = Field::<String>::builder()
+        .rules(vec![Rule::MinLength(5), Rule::Email(Default::default())])
+        .break_on_failure(break_on_failure)
+        .build()
+        .unwrap();
+
+      let first = first_violation(&field, "a").unwrap_err();
+      assert_eq!(first.violation_type(), ViolationType::TooShort);
+      assert_eq!(all_violations(&field, "a").unwrap_err().len(), 2);
+
+      assert!(first_violation(&field, "user@example.com").is_ok());
+      assert!(all_violations(&field, "user@example.com").is_ok());
+    }
+  }
+
+  #[test]
+  fn test_validation_traits_without_rule_pass() {
+    let field = Field::<String>::default();
+    assert!(first_violation(&field, "").is_ok());
+    assert!(all_violations(&field, "").is_ok());
+  }
+
+  #[test]
+  fn test_validate_trait_takes_owned_value_and_uses_locale() {
+    let field = Field::<i64>::builder()
+      .locale("es")
+      .rule(locale_echo(Rule::Min(3)))
+      .build()
+      .unwrap();
+    assert!(validate_owned(&field, 3).is_ok());
+    assert_eq!(
+      validate_owned(&field, 1).unwrap_err().message(),
+      "locale=es"
+    );
   }
 }

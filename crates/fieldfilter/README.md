@@ -65,6 +65,70 @@ assert!(age.validate(17).is_err());
 assert_eq!(age.sanitize(200).unwrap(), 150);
 ```
 
+Optional values go through `validate_option` / `sanitize_option`: `None` passes
+unless the rule requires a value, and filters are skipped for it.
+
+```rust
+use walrs_fieldfilter::{Field, FilterOp, Rule};
+
+let nickname = Field::<String>::builder()
+    .filter(FilterOp::Trim)
+    .rule(Rule::MinLength(3))
+    .build()
+    .unwrap();
+
+assert_eq!(nickname.sanitize_option(None).unwrap(), None);
+assert_eq!(
+    nickname.sanitize_option(Some("  abc  ".to_string())).unwrap(),
+    Some("abc".to_string())
+);
+assert!(nickname.validate_option(Some("ab")).is_err());
+
+let email = Field::<String>::builder()
+    .rules(vec![Rule::Required, Rule::Email(Default::default())])
+    .build()
+    .unwrap();
+assert!(email.validate_option(None).is_err());
+```
+
+`Field::locale` is handed to the rule's message providers on every call; a
+locale set on the rule itself (`Rule::with_locale`) takes precedence.
+Violations from a failing fallible filter carry the `FilterError` text and are
+not localized.
+
+`Field::break_on_failure` (default `true`) chooses between stopping at the
+first violation and collecting every violation of the rule. It applies to the
+`validate*` and `sanitize*` methods, and only makes a difference for composed
+rules (`Rule::All`, `.and(..)`, `.rules(vec![..])`):
+
+```rust
+use walrs_fieldfilter::{Field, Rule};
+
+let build = |break_on_failure: bool| {
+    Field::<String>::builder()
+        .rules(vec![Rule::MinLength(5), Rule::Email(Default::default())])
+        .break_on_failure(break_on_failure)
+        .build()
+        .unwrap()
+};
+
+// "a" is too short and is not an email address.
+assert_eq!(build(true).validate_ref("a").unwrap_err().len(), 1);
+assert_eq!(build(false).validate_ref("a").unwrap_err().len(), 2);
+```
+
+It does not change filtering: in `sanitize*`, a failing fallible filter returns
+its one violation and the rule is not run. In JSON it is the
+`"break_on_failure"` key, which defaults to `true` when omitted. It is separate
+from `#[fieldset(break_on_failure)]` on `#[derive(Fieldset)]`, which stops at
+the first field with violations.
+
+`Field<T>` also implements the `Filter` / `TryFilter` and `ValidateRef` /
+`Validate` / `ValidateRefAll` traits (and their async counterparts), so it can
+be passed wherever those are expected. Through the traits, `ValidateRef` and
+`Validate` return the first violation and `ValidateRefAll` returns all of
+them, independent of `break_on_failure`; `TryFilter` returns the `FilterError`.
+
 ### FilterOp<T> Enum
 
 Serializable filter operations for value transformation (defined in `walrs_filter`, re-exported here):

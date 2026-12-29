@@ -248,6 +248,25 @@ let rule = Rule::<str>::MinLength(5).with_message_provider(
 );
 ```
 
+Message providers receive a locale through `ctx.locale`. Fix it on the rule
+with `.with_locale()`, or choose it per call with `.localized()`, which borrows
+the rule instead of rebuilding it (a locale set on the rule itself wins):
+
+```rust
+use walrs_validation::{Rule, ValidateRef};
+
+let rule = Rule::<str>::MinLength(3).with_message_provider(
+    |ctx| match ctx.locale {
+        Some("es") => "Mínimo 3 caracteres".to_string(),
+        _ => "Minimum 3 characters".to_string(),
+    },
+    None,
+);
+
+let err = rule.localized(Some("es")).validate_ref("ab").unwrap_err();
+assert_eq!(err.message(), "Mínimo 3 caracteres");
+```
+
 ### `Message` / `MessageParams` / `MessageContext`
 
 The `Message` type is the building block of the `WithMessage` system. It can be

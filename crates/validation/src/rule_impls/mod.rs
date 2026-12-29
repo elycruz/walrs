@@ -69,6 +69,15 @@ macro_rules! collect_violations_async {
   };
 }
 
+/// `Ok(())` when nothing was collected, otherwise the collected violations.
+fn into_result(violations: crate::Violations) -> Result<(), crate::Violations> {
+  if violations.is_empty() {
+    Ok(())
+  } else {
+    Err(violations)
+  }
+}
+
 #[cfg(feature = "serde_json_bridge")]
 pub(crate) mod attributes;
 #[cfg(feature = "chrono")]
