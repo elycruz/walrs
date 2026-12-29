@@ -2,7 +2,10 @@
 
 use std::sync::Arc;
 use walrs_fieldfilter::Rule;
-use walrs_fieldfilter::{FieldBuilder, Violation, ViolationType};
+use walrs_fieldfilter::validation::{
+  ValidateAsync, ValidateRefAllAsync, ValidateRefAsync, Violations,
+};
+use walrs_fieldfilter::{Field, FieldBuilder, FilterOp, ValidatorResult, Violation, ViolationType};
 
 // ---------------------------------------------------------------------------
 // Field<String> async tests
@@ -171,4 +174,143 @@ async fn break_on_failure_controls_async_violation_collection() {
     .build()
     .unwrap();
   assert_eq!(number.validate_async(3).await.unwrap_err().len(), 2);
+}
+
+// ---------------------------------------------------------------------------
+// Optional values (async)
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn option_async_none_passes_unless_required() {
+  let optional = Field::<String>::builder()
+    .filter(FilterOp::Trim)
+    .rule(Rule::MinLength(3))
+    .build()
+    .unwrap();
+  assert!(optional.validate_option_async(None).await.is_ok());
+  assert!(optional.validate_option_async(Some("ab")).await.is_err());
+  assert_eq!(optional.sanitize_option_async(None).await.unwrap(), None);
+  assert_eq!(
+    optional
+      .sanitize_option_async(Some("  abc  ".to_string()))
+      .await
+      .unwrap(),
+    Some("abc".to_string())
+  );
+
+  let required = Field::<i64>::builder()
+    .rule(Rule::Required)
+    .build()
+    .unwrap();
+  assert!(required.validate_option_async(None).await.is_err());
+  assert!(required.sanitize_option_async(None).await.is_err());
+  assert!(required.validate_option_async(Some(&1)).await.is_ok());
+}
+
+// ---------------------------------------------------------------------------
+// Locale and validation traits (async)
+// ---------------------------------------------------------------------------
+
+fn locale_echo<T: ?Sized + ToOwned>(rule: Rule<T>) -> Rule<T> {
+  rule.with_message_provider(
+    |ctx| format!("locale={}", ctx.locale.unwrap_or("none")),
+    None,
+  )
+}
+
+#[tokio::test]
+async fn locale_reaches_message_provider_async() {
+  for break_on_failure in [true, false] {
+    let text = Field::<String>::builder()
+      .locale("es")
+      .rule(locale_echo(Rule::MinLength(3)))
+      .break_on_failure(break_on_failure)
+      .build()
+      .unwrap();
+    let violations = text.validate_ref_async("ab").await.unwrap_err();
+    assert_eq!(violations.iter().next().unwrap().message(), "locale=es");
+
+    let number = Field::<i64>::builder()
+      .locale("es")
+      .rule(locale_echo(Rule::Min(3)))
+      .break_on_failure(break_on_failure)
+      .build()
+      .unwrap();
+    let violations = number.validate_async(1).await.unwrap_err();
+    assert_eq!(violations.iter().next().unwrap().message(), "locale=es");
+
+    let flag = Field::<bool>::builder()
+      .locale("es")
+      .rule(locale_echo(Rule::Equals(true)))
+      .break_on_failure(break_on_failure)
+      .build()
+      .unwrap();
+    let violations = flag.validate_async(false).await.unwrap_err();
+    assert_eq!(violations.iter().next().unwrap().message(), "locale=es");
+  }
+}
+
+async fn first_violation_async<V: ValidateRefAsync<str>>(v: &V, value: &str) -> ValidatorResult {
+  v.validate_ref_async(value).await
+}
+
+async fn all_violations_async<V: ValidateRefAllAsync<str>>(
+  v: &V,
+  value: &str,
+) -> Result<(), Violations> {
+  v.validate_ref_all_async(value).await
+}
+
+async fn validate_owned_async<V: ValidateAsync<i64>>(v: &V, value: i64) -> ValidatorResult {
+  v.validate_async(value).await
+}
+
+#[tokio::test]
+async fn async_validation_traits_ignore_break_on_failure() {
+  for break_on_failure in [true, false] {
+    let field = Field::<String>::builder()
+      .rules(vec![Rule::MinLength(5), Rule::Email(Default::default())])
+      .break_on_failure(break_on_failure)
+      .build()
+      .unwrap();
+    assert_eq!(
+      first_violation_async(&field, "a")
+        .await
+        .unwrap_err()
+        .violation_type(),
+      ViolationType::TooShort
+    );
+    assert_eq!(
+      all_violations_async(&field, "a").await.unwrap_err().len(),
+      2
+    );
+    assert!(
+      first_violation_async(&field, "user@example.com")
+        .await
+        .is_ok()
+    );
+    assert!(
+      all_violations_async(&field, "user@example.com")
+        .await
+        .is_ok()
+    );
+  }
+
+  let empty = Field::<String>::default();
+  assert!(first_violation_async(&empty, "").await.is_ok());
+  assert!(all_violations_async(&empty, "").await.is_ok());
+}
+
+#[tokio::test]
+async fn async_validate_trait_takes_owned_value_and_uses_locale() {
+  let field = Field::<i64>::builder()
+    .locale("es")
+    .rule(locale_echo(Rule::Min(3)))
+    .build()
+    .unwrap();
+  assert!(validate_owned_async(&field, 3).await.is_ok());
+  assert_eq!(
+    validate_owned_async(&field, 1).await.unwrap_err().message(),
+    "locale=es"
+  );
 }

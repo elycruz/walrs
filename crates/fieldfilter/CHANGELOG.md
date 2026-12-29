@@ -17,6 +17,37 @@ Initial crates.io release. The notes below describe changes that landed on
   `ValidatorResult` is re-exported at the root. `#[derive(Fieldset)]` output
   resolves through these, so neither crate needs to be a direct dependency.
 
+### Added — [issue #325](https://github.com/elycruz/walrs/issues/325)
+
+- `Field::validate_option` and `Field::sanitize_option` (and
+  `validate_option_async` / `sanitize_option_async`) handle optional values:
+  `None` passes unless the rule requires a value, and filters are skipped.
+
+### Added — [issue #331](https://github.com/elycruz/walrs/issues/331)
+
+- `Field<T>` implements `Filter<T>`, `TryFilter<T>`, `ValidateRef<T::Ref>`,
+  `Validate<T>` and `ValidateRefAll<T::Ref>`, plus `ValidateRefAsync`,
+  `ValidateAsync` and `ValidateRefAllAsync` under `async`. `ValidateRef` /
+  `Validate` return the first violation and `ValidateRefAll` returns all of
+  them, whatever `break_on_failure` says. `TryFilter` returns the `FilterError`
+  rather than `Violations`.
+
+### Added — [issue #332](https://github.com/elycruz/walrs/issues/332)
+
+- `Field::builder()`, shorthand for `FieldBuilder::<T>::default()`.
+
+### Removed (breaking) — [issue #329](https://github.com/elycruz/walrs/issues/329)
+
+- `Field::name` and `FieldBuilder::name`: nothing read the name. A `"name"`
+  key in serialized config is ignored when deserializing.
+
+### Changed (breaking) — [issue #330](https://github.com/elycruz/walrs/issues/330)
+
+- `Field::locale` is passed to the rule on each call instead of cloning the
+  rule tree, so `Field::apply_locale` is removed. A locale set on the rule
+  itself (`Rule::with_locale`) now takes precedence over the field's.
+  Violations from a failing fallible filter are not localized.
+
 ### Added — [issue #324](https://github.com/elycruz/walrs/issues/324)
 
 - `Field<T>` operations (`filter`, `try_filter`, `validate`, `sanitize`, their

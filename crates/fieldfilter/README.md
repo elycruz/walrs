@@ -65,6 +65,43 @@ assert!(age.validate(17).is_err());
 assert_eq!(age.sanitize(200).unwrap(), 150);
 ```
 
+Optional values go through `validate_option` / `sanitize_option`: `None` passes
+unless the rule requires a value, and filters are skipped for it.
+
+```rust
+use walrs_fieldfilter::{Field, FilterOp, Rule};
+
+let nickname = Field::<String>::builder()
+    .filter(FilterOp::Trim)
+    .rule(Rule::MinLength(3))
+    .build()
+    .unwrap();
+
+assert_eq!(nickname.sanitize_option(None).unwrap(), None);
+assert_eq!(
+    nickname.sanitize_option(Some("  abc  ".to_string())).unwrap(),
+    Some("abc".to_string())
+);
+assert!(nickname.validate_option(Some("ab")).is_err());
+
+let email = Field::<String>::builder()
+    .rules(vec![Rule::Required, Rule::Email(Default::default())])
+    .build()
+    .unwrap();
+assert!(email.validate_option(None).is_err());
+```
+
+`Field::locale` is handed to the rule's message providers on every call; a
+locale set on the rule itself (`Rule::with_locale`) takes precedence.
+Violations from a failing fallible filter carry the `FilterError` text and are
+not localized.
+
+`Field<T>` also implements the `Filter` / `TryFilter` and `ValidateRef` /
+`Validate` / `ValidateRefAll` traits (and their async counterparts), so it can
+be passed wherever those are expected. Through the traits, `ValidateRef` and
+`Validate` return the first violation and `ValidateRefAll` returns all of
+them, independent of `break_on_failure`; `TryFilter` returns the `FilterError`.
+
 ### FilterOp<T> Enum
 
 Serializable filter operations for value transformation (defined in `walrs_filter`, re-exported here):

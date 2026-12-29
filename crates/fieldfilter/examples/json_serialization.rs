@@ -15,7 +15,6 @@ fn main() {
   // Example 1: Serialize a simple field
   println!("1. Serialize a simple field:");
   let username_field = FieldBuilder::<String>::default()
-    .name("username")
     .rule(
       Rule::Required
         .and(Rule::MinLength(3))
@@ -30,7 +29,6 @@ fn main() {
   // Example 2: Serialize a field with filters
   println!("\n2. Serialize a field with filters:");
   let email_field = FieldBuilder::<String>::default()
-    .name("email")
     .rule(Rule::Required.and(Rule::Email(Default::default())))
     .filters(vec![FilterOp::Trim, FilterOp::Lowercase])
     .build()
@@ -42,7 +40,6 @@ fn main() {
   // Example 3: Deserialize a field from JSON
   println!("\n3. Deserialize a field from JSON:");
   let json_config = r#"{
-        "name": "age",
         "rule": {
             "type": "all",
             "config": [
@@ -53,7 +50,6 @@ fn main() {
     }"#;
 
   let age_field: Field<i32> = serde_json::from_str(json_config).unwrap();
-  println!("   Deserialized field name: {:?}", age_field.name);
   println!("   Has rule: {}", age_field.rule.is_some());
 
   // Example 4: Serialize complex rule compositions
@@ -79,7 +75,6 @@ fn main() {
   // Example 6: Round-trip serialization
   println!("\n6. Round-trip serialization:");
   let original = FieldBuilder::<String>::default()
-    .name("password")
     .rule(Rule::Required.and(Rule::MinLength(8)))
     .filters(vec![FilterOp::Trim])
     .break_on_failure(true)
@@ -89,8 +84,7 @@ fn main() {
   let serialized = serde_json::to_string(&original).unwrap();
   let deserialized: Field<String> = serde_json::from_str(&serialized).unwrap();
 
-  println!("   Original name: {:?}", original.name);
-  println!("   Deserialized name: {:?}", deserialized.name);
+  println!("   Rule matches: {}", original.rule == deserialized.rule);
   println!(
     "   break_on_failure matches: {}",
     original.break_on_failure == deserialized.break_on_failure

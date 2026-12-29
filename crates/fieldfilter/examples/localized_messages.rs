@@ -48,7 +48,6 @@ fn main() {
 
   // English (default)
   let field_en = FieldBuilder::<String>::default()
-    .name("username".to_string())
     .rule(username_rule.clone())
     .build()
     .unwrap();
@@ -63,7 +62,6 @@ fn main() {
 
   // Spanish
   let field_es = FieldBuilder::<String>::default()
-    .name("username".to_string())
     .locale("es".to_string())
     .rule(username_rule.clone())
     .build()
@@ -78,7 +76,6 @@ fn main() {
 
   // French
   let field_fr = FieldBuilder::<String>::default()
-    .name("username".to_string())
     .locale("fr".to_string())
     .rule(username_rule.clone())
     .build()
@@ -93,7 +90,6 @@ fn main() {
 
   // German
   let field_de = FieldBuilder::<String>::default()
-    .name("username".to_string())
     .locale("de".to_string())
     .rule(username_rule)
     .build()
@@ -161,7 +157,6 @@ fn main() {
   let weak_password = "abc".to_string();
 
   let password_field_es = FieldBuilder::<String>::default()
-    .name("password".to_string())
     .locale("es".to_string())
     .rule(password_rule.clone())
     .build()
@@ -177,7 +172,6 @@ fn main() {
   }
 
   let password_field_fr = FieldBuilder::<String>::default()
-    .name("password".to_string())
     .locale("fr".to_string())
     .rule(password_rule)
     .build()
@@ -222,7 +216,6 @@ fn main() {
 
   for locale in [None, Some("es"), Some("fr")] {
     let mut builder = FieldBuilder::<String>::default();
-    builder.name("email".to_string());
     builder.rule(email_rule.clone());
     if let Some(loc) = locale {
       builder.locale(loc.to_string());
