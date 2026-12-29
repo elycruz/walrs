@@ -61,6 +61,9 @@ fn main() {
     // apply_ref returns Cow — zero-copy when input is unchanged
     assert_eq!(op.apply_ref("  HELLO  "), "hello");
 
+    // The same pipeline, built with the `then` combinator
+    assert_eq!(op, FilterOp::Trim.then(FilterOp::Lowercase));
+
     // No-op case — returns Cow::Borrowed, no allocation
     let trim = FilterOp::<String>::Trim;
     let result = trim.apply_ref("already_trimmed");
@@ -204,6 +207,13 @@ fn main() {
     ]);
     assert_eq!(pipeline.try_apply("  HELLO  ".to_string()).unwrap(), "hello");
     assert!(pipeline.try_apply("   ".to_string()).is_err());
+
+    // Combinators: `TryFilterOp::then` accepts fallible or infallible filters;
+    // `FilterOp::try_then` continues an infallible filter with a fallible one.
+    let to_int = FilterOp::<String>::Trim.try_then(TryFilterOp::ToInt);
+    assert_eq!(to_int.try_apply("  042  ".to_string()).unwrap(), "42");
+    let decoded = TryFilterOp::<String>::UrlDecode.then(FilterOp::Trim);
+    assert_eq!(decoded.try_apply("%20a%20".to_string()).unwrap(), "a");
 }
 ```
 

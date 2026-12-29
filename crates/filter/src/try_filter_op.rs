@@ -181,6 +181,43 @@ impl<T: PartialEq> PartialEq for TryFilterOp<T> {
 }
 
 // ============================================================================
+// TryFilterOp Combinators
+// ============================================================================
+
+impl<T> TryFilterOp<T> {
+  /// Sequences this filter with another: `self` is applied first, then `next`.
+  /// Application short-circuits on the first error.
+  ///
+  /// `next` may be a `TryFilterOp` or an infallible [`FilterOp`], which is
+  /// lifted via [`Infallible`](Self::Infallible). Builds a
+  /// [`Chain`](Self::Chain); when `self` is already a `Chain`, `next` is
+  /// appended to it, so repeated calls stay flat.
+  ///
+  /// # Example
+  ///
+  /// ```rust
+  /// use walrs_filter::{FilterOp, TryFilterOp};
+  ///
+  /// let filter = TryFilterOp::<String>::UrlDecode
+  ///     .then(FilterOp::Trim)
+  ///     .then(TryFilterOp::ToInt);
+  ///
+  /// assert_eq!(filter.try_apply("%2042%20".to_string()).unwrap(), "42");
+  /// assert!(filter.try_apply("%20abc".to_string()).is_err());
+  /// ```
+  pub fn then(self, next: impl Into<TryFilterOp<T>>) -> TryFilterOp<T> {
+    let next = next.into();
+    match self {
+      TryFilterOp::Chain(mut ops) => {
+        ops.push(next);
+        TryFilterOp::Chain(ops)
+      }
+      _ => TryFilterOp::Chain(vec![self, next]),
+    }
+  }
+}
+
+// ============================================================================
 // String TryFilterOp Implementation
 // ============================================================================
 
@@ -813,5 +850,58 @@ mod tests {
       TryFilterOp::ToInt,
     ]);
     assert!(op.try_apply(5).is_err());
+  }
+}
+
+#[cfg(test)]
+mod combinator_tests {
+  use super::*;
+
+  #[test]
+  fn test_then_builds_chain() {
+    let op = TryFilterOp::<String>::UrlDecode.then(TryFilterOp::ToInt);
+    assert_eq!(
+      op,
+      TryFilterOp::Chain(vec![TryFilterOp::UrlDecode, TryFilterOp::ToInt])
+    );
+  }
+
+  #[test]
+  fn test_then_appends_and_lifts_filter_op() {
+    let op = TryFilterOp::<String>::UrlDecode
+      .then(FilterOp::Trim)
+      .then(TryFilterOp::ToInt);
+    assert_eq!(
+      op,
+      TryFilterOp::Chain(vec![
+        TryFilterOp::UrlDecode,
+        TryFilterOp::Infallible(FilterOp::Trim),
+        TryFilterOp::ToInt,
+      ])
+    );
+    assert_eq!(op.try_apply("%2042%20".to_string()).unwrap(), "42");
+  }
+
+  #[test]
+  fn test_then_short_circuits_on_first_error() {
+    let op = TryFilterOp::<String>::ToInt.then(TryFilterOp::TryCustom(Arc::new(
+      |_: String| -> Result<String, FilterError> { panic!("must not run after an error") },
+    )));
+    let err = op.try_apply("abc".to_string()).unwrap_err();
+    assert_eq!(err.filter_name(), Some("ToInt"));
+  }
+
+  #[test]
+  fn test_then_numeric() {
+    let reject_odd = TryFilterOp::<i32>::TryCustom(Arc::new(|v| {
+      if v % 2 == 0 {
+        Ok(v)
+      } else {
+        Err(FilterError::new("odd"))
+      }
+    }));
+    let op = TryFilterOp::from(FilterOp::Clamp { min: 0, max: 10 }).then(reject_odd);
+    assert_eq!(op.try_apply(50).unwrap(), 10);
+    assert!(op.try_apply(7).is_err());
   }
 }

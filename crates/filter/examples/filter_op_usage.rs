@@ -183,6 +183,17 @@ fn main() {
 
   println!();
 
+  // The same kind of pipeline, built with the `then` combinator
+  let composed: FilterOp<String> = FilterOp::Trim
+    .then(FilterOp::Lowercase)
+    .then(FilterOp::Truncate { max_length: 5 });
+  println!(
+    "  Trim.then(Lowercase).then(Truncate) \"  HELLO WORLD  \" -> \"{}\"",
+    composed.apply_ref("  HELLO WORLD  ")
+  );
+
+  println!();
+
   // ---- Example 7: Serde JSON round-trip ----
   println!("--- Serde: JSON serialization/deserialization ---");
 

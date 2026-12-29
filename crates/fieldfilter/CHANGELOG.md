@@ -17,6 +17,19 @@ Initial crates.io release. The notes below describe changes that landed on
   `ValidatorResult` is re-exported at the root. `#[derive(Fieldset)]` output
   resolves through these, so neither crate needs to be a direct dependency.
 
+### Changed (breaking) — [issue #319](https://github.com/elycruz/walrs/issues/319)
+
+- `Field::filters: Option<Vec<FilterOp<T>>>` is now `Field::filter: Option<FilterOp<T>>`,
+  and `Field::try_filters: Option<Vec<TryFilterOp<T>>>` is now
+  `Field::try_filter: Option<TryFilterOp<T>>`, mirroring `Field::rule`. The
+  serialized keys change accordingly (`"filters": [..]` becomes
+  `"filter": {"type": "Chain", "config": [..]}`).
+- `FieldBuilder` has a singular and a plural setter for each slot:
+  `rule` / `rules`, `filter` / `filters`, `try_filter` / `try_filters`. The
+  singular setters store the value as-is; the plural setters wrap the `Vec` in
+  `Rule::All` / `FilterOp::Chain` / `TryFilterOp::Chain`. Existing
+  `.filters(vec![..])` / `.try_filters(vec![..])` builder calls keep working.
+
 Removes the dynamic `FieldFilter` / `Value` path. See
 [`md/plans/2026-04-25-dynamic-path-removal.md`](https://github.com/elycruz/walrs/blob/main/md/plans/2026-04-25-dynamic-path-removal.md)
 and [issue #267](https://github.com/elycruz/walrs/issues/267) for context.

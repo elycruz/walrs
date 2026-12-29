@@ -125,11 +125,9 @@ fn main() {
 
   println!();
 
-  // Common pipeline: trim → ToInt for form-input sanitation.
-  let form_int: TryFilterOp<String> = TryFilterOp::Chain(vec![
-    TryFilterOp::Infallible(FilterOp::Trim),
-    TryFilterOp::ToInt,
-  ]);
+  // Common pipeline: trim → ToInt for form-input sanitation, built with
+  // `try_then` (equivalent to `TryFilterOp::Chain(vec![Infallible(Trim), ToInt])`).
+  let form_int: TryFilterOp<String> = FilterOp::Trim.try_then(TryFilterOp::ToInt);
   for input in ["  42  ", "  +7  ", "  not-a-number  "] {
     match form_int.try_apply(input.to_string()) {
       Ok(v) => println!("  Trim→ToInt \"{}\" -> Ok(\"{}\")", input, v),

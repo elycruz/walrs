@@ -103,23 +103,33 @@ where
   #[builder(default = "None")]
   pub locale: Option<Cow<'static, str>>,
 
-  /// Validation rule to apply. Use `Rule::All` for multiple rules.
+  /// Validation rule to apply.
+  ///
+  /// Compose several with [`Rule::and`], or pass a list to
+  /// [`FieldBuilder::rules`] (stored as `Rule::All`).
   #[serde(skip_serializing_if = "Option::is_none")]
   #[builder(default = "None")]
   pub rule: Option<Rule<T::Ref>>,
 
-  /// Filters to apply before validation. Use `FilterOp::Chain` for multiple filters.
-  #[serde(skip_serializing_if = "Option::is_none")]
-  #[builder(default = "None")]
-  pub filters: Option<Vec<FilterOp<T>>>,
-
-  /// Fallible filters to apply after infallible filters, before validation.
+  /// Filter to apply before validation.
   ///
-  /// If any fallible filter fails, the error is converted to a `Violation`
-  /// and returned as part of the validation error pipeline.
+  /// Compose several with [`FilterOp::then`], or pass a list to
+  /// [`FieldBuilder::filters`] (stored as `FilterOp::Chain`).
   #[serde(skip_serializing_if = "Option::is_none")]
   #[builder(default = "None")]
-  pub try_filters: Option<Vec<TryFilterOp<T>>>,
+  pub filter: Option<FilterOp<T>>,
+
+  /// Fallible filter to apply after the infallible filter, before validation.
+  ///
+  /// If it fails, the error is converted to a `Violation` and returned as
+  /// part of the validation error pipeline.
+  ///
+  /// Compose several with [`TryFilterOp::then`], or pass a list to
+  /// [`FieldBuilder::try_filters`] (stored as `TryFilterOp::Chain`). The
+  /// builder's `try_filter` setter also accepts a plain [`FilterOp`].
+  #[serde(skip_serializing_if = "Option::is_none")]
+  #[builder(default = "None")]
+  pub try_filter: Option<TryFilterOp<T>>,
 
   /// When true, stops validation at the first error.
   #[builder(default = "false")]
@@ -132,8 +142,8 @@ impl<T: FieldValue> Default for Field<T> {
       name: None,
       locale: None,
       rule: None,
-      filters: None,
-      try_filters: None,
+      filter: None,
+      try_filter: None,
       break_on_failure: false,
     }
   }
@@ -149,9 +159,84 @@ where
     self.name == other.name
       && self.locale == other.locale
       && self.rule == other.rule
-      && self.filters == other.filters
-      && self.try_filters == other.try_filters
+      && self.filter == other.filter
+      && self.try_filter == other.try_filter
       && self.break_on_failure == other.break_on_failure
+  }
+}
+
+impl<T: FieldValue> FieldBuilder<T> {
+  /// Sets several validation rules, all of which must pass.
+  ///
+  /// Shorthand for `.rule(Rule::All(rules))`; replaces any rule set earlier.
+  ///
+  /// # Example
+  ///
+  /// ```rust
+  /// use walrs_fieldfilter::{FieldBuilder, Rule};
+  ///
+  /// let field = FieldBuilder::<String>::default()
+  ///     .rules(vec![Rule::Required, Rule::MinLength(3)])
+  ///     .build()
+  ///     .unwrap();
+  ///
+  /// assert!(field.validate_ref("abc").is_ok());
+  /// assert!(field.validate_ref("ab").is_err());
+  /// ```
+  pub fn rules(&mut self, rules: Vec<Rule<T::Ref>>) -> &mut Self {
+    self.rule = Some(Some(Rule::All(rules)));
+    self
+  }
+
+  /// Sets several infallible filters, applied in order.
+  ///
+  /// Shorthand for `.filter(FilterOp::Chain(filters))`; replaces any filter
+  /// set earlier.
+  ///
+  /// # Example
+  ///
+  /// ```rust
+  /// use walrs_fieldfilter::{FieldBuilder, FilterOp};
+  ///
+  /// let listed = FieldBuilder::<String>::default()
+  ///     .filters(vec![FilterOp::Trim, FilterOp::Lowercase])
+  ///     .build()
+  ///     .unwrap();
+  /// let composed = FieldBuilder::<String>::default()
+  ///     .filter(FilterOp::Trim.then(FilterOp::Lowercase))
+  ///     .build()
+  ///     .unwrap();
+  ///
+  /// assert_eq!(listed.filter_ref("  HELLO  "), "hello");
+  /// assert_eq!(listed, composed);
+  /// ```
+  pub fn filters(&mut self, filters: Vec<FilterOp<T>>) -> &mut Self {
+    self.filter = Some(Some(FilterOp::Chain(filters)));
+    self
+  }
+
+  /// Sets several fallible filters, applied in order and short-circuiting on
+  /// the first error.
+  ///
+  /// Shorthand for `.try_filter(TryFilterOp::Chain(filters))`; replaces any
+  /// fallible filter set earlier.
+  ///
+  /// # Example
+  ///
+  /// ```rust
+  /// use walrs_fieldfilter::{FieldBuilder, FilterOp, TryFilterOp};
+  ///
+  /// let field = FieldBuilder::<String>::default()
+  ///     .try_filters(vec![FilterOp::Trim.into(), TryFilterOp::ToInt])
+  ///     .build()
+  ///     .unwrap();
+  ///
+  /// assert_eq!(field.try_filter_ref("  042  ").unwrap(), "42");
+  /// assert!(field.try_filter_ref("abc").is_err());
+  /// ```
+  pub fn try_filters(&mut self, filters: Vec<TryFilterOp<T>>) -> &mut Self {
+    self.try_filter = Some(Some(TryFilterOp::Chain(filters)));
+    self
   }
 }
 
@@ -235,25 +320,43 @@ impl FieldOps for String {
 // Private generic helper functions
 // ============================================================================
 
+/// Views a filter as the steps to run: a top-level `Chain`'s ops, or the op
+/// itself. Lets `Field` loop over a chain's steps directly (no per-call
+/// allocation) while a single filter needs no `Vec` at all.
+fn filter_steps<T>(op: &FilterOp<T>) -> &[FilterOp<T>] {
+  match op {
+    FilterOp::Chain(ops) => ops,
+    op => std::slice::from_ref(op),
+  }
+}
+
+/// Fallible counterpart of [`filter_steps`].
+fn try_filter_steps<T>(op: &TryFilterOp<T>) -> &[TryFilterOp<T>] {
+  match op {
+    TryFilterOp::Chain(ops) => ops,
+    op => std::slice::from_ref(op),
+  }
+}
+
 fn filter_ref_impl<T: FieldOps>(field: &Field<T>, value: &T::Ref) -> T {
-  match &field.filters {
-    Some(filters) => T::apply_filters_from_ref(filters, value),
+  match &field.filter {
+    Some(filter) => T::apply_filters_from_ref(filter_steps(filter), value),
     None => T::ref_to_owned(value),
   }
 }
 
 fn filter_impl<T: FieldOps>(field: &Field<T>, value: T) -> T {
-  match &field.filters {
-    Some(filters) => T::apply_filters(filters, value),
+  match &field.filter {
+    Some(filter) => T::apply_filters(filter_steps(filter), value),
     None => value,
   }
 }
 
 fn try_filter_ref_impl<T: FieldOps>(field: &Field<T>, value: &T::Ref) -> Result<T, Violations> {
-  match &field.try_filters {
-    Some(try_filters) => {
+  match &field.try_filter {
+    Some(try_filter) => {
       let mut result = T::ref_to_owned(value);
-      for f in try_filters {
+      for f in try_filter_steps(try_filter) {
         result = T::try_apply_filter(f, result).map_err(|e| -> Violations {
           let violation: Violation = e.into();
           Violations::new(vec![violation])
@@ -266,10 +369,10 @@ fn try_filter_ref_impl<T: FieldOps>(field: &Field<T>, value: &T::Ref) -> Result<
 }
 
 fn try_filter_impl<T: FieldOps>(field: &Field<T>, value: T) -> Result<T, Violations> {
-  match &field.try_filters {
-    Some(try_filters) => {
+  match &field.try_filter {
+    Some(try_filter) => {
       let mut result = value;
-      for f in try_filters {
+      for f in try_filter_steps(try_filter) {
         result = T::try_apply_filter(f, result).map_err(|e| -> Violations {
           let violation: Violation = e.into();
           Violations::new(vec![violation])
@@ -479,7 +582,7 @@ mod tests {
     let field = FieldBuilder::<String>::default().build().unwrap();
     assert_eq!(field.name, None);
     assert!(field.rule.is_none());
-    assert!(field.filters.is_none());
+    assert!(field.filter.is_none());
   }
 
   #[test]
@@ -493,7 +596,7 @@ mod tests {
 
     assert_eq!(field.name.as_deref(), Some("email"));
     assert!(field.rule.is_some());
-    assert_eq!(field.filters.as_ref().map(|f| f.len()), Some(1));
+    assert_eq!(field.filter, Some(FilterOp::Chain(vec![FilterOp::Trim])));
   }
 
   #[test]
@@ -724,7 +827,7 @@ mod tests {
   #[test]
   fn test_field_builder_defaults_include_try_filters() {
     let field = FieldBuilder::<String>::default().build().unwrap();
-    assert!(field.try_filters.is_none());
+    assert!(field.try_filter.is_none());
   }
 
   #[test]
@@ -734,8 +837,12 @@ mod tests {
       .build()
       .unwrap();
 
-    assert!(field.try_filters.is_some());
-    assert_eq!(field.try_filters.as_ref().map(|f| f.len()), Some(1));
+    assert_eq!(
+      field.try_filter,
+      Some(TryFilterOp::Chain(vec![TryFilterOp::Infallible(
+        FilterOp::Trim
+      )]))
+    );
   }
 
   // ====================================================================
@@ -826,5 +933,148 @@ mod tests {
     // locale preserved when rule is None
     assert!(field.locale.is_some());
     assert!(field.rule.is_none());
+  }
+}
+
+#[cfg(test)]
+mod builder_filter_tests {
+  use super::*;
+
+  #[test]
+  fn test_singular_setters_store_op_without_chain() {
+    let field = FieldBuilder::<String>::default()
+      .rule(Rule::Required)
+      .filter(FilterOp::Trim)
+      .try_filter(TryFilterOp::ToInt)
+      .build()
+      .unwrap();
+    assert_eq!(field.rule, Some(Rule::Required));
+    assert_eq!(field.filter, Some(FilterOp::Trim));
+    assert_eq!(field.try_filter, Some(TryFilterOp::ToInt));
+    assert_eq!(field.sanitize("  042 ".to_string()).unwrap(), "42");
+    assert!(field.sanitize("  x ".to_string()).is_err());
+  }
+
+  #[test]
+  fn test_plural_setters_wrap_in_all_and_chain() {
+    let field = FieldBuilder::<String>::default()
+      .rules(vec![Rule::Required, Rule::MinLength(3)])
+      .filters(vec![FilterOp::Trim, FilterOp::Lowercase])
+      .try_filters(vec![TryFilterOp::UrlDecode, TryFilterOp::ToInt])
+      .build()
+      .unwrap();
+    assert_eq!(
+      field.rule,
+      Some(Rule::All(vec![Rule::Required, Rule::MinLength(3)]))
+    );
+    assert_eq!(
+      field.filter,
+      Some(FilterOp::Chain(vec![FilterOp::Trim, FilterOp::Lowercase]))
+    );
+    assert_eq!(
+      field.try_filter,
+      Some(TryFilterOp::Chain(vec![
+        TryFilterOp::UrlDecode,
+        TryFilterOp::ToInt
+      ]))
+    );
+  }
+
+  #[test]
+  fn test_rules_behaves_like_and() {
+    let listed = FieldBuilder::<String>::default()
+      .rules(vec![Rule::Required, Rule::MinLength(3)])
+      .build()
+      .unwrap();
+    let composed = FieldBuilder::<String>::default()
+      .rule(Rule::Required.and(Rule::MinLength(3)))
+      .build()
+      .unwrap();
+    assert_eq!(listed, composed);
+    for input in ["", "ab", "abc"] {
+      assert_eq!(listed.validate_ref(input), composed.validate_ref(input));
+    }
+  }
+
+  #[test]
+  fn test_filter_matches_filters() {
+    let composed = FieldBuilder::<String>::default()
+      .filter(FilterOp::Trim.then(FilterOp::Lowercase))
+      .rule(Rule::MinLength(3))
+      .build()
+      .unwrap();
+    let listed = FieldBuilder::<String>::default()
+      .filters(vec![FilterOp::Trim, FilterOp::Lowercase])
+      .rule(Rule::MinLength(3))
+      .build()
+      .unwrap();
+
+    assert_eq!(composed, listed);
+    for input in ["  HELLO  ", "hello", "  A ", ""] {
+      assert_eq!(
+        composed.sanitize(input.to_string()),
+        listed.sanitize(input.to_string())
+      );
+      assert_eq!(composed.filter_ref(input), listed.filter_ref(input));
+    }
+  }
+
+  #[test]
+  fn test_later_setter_replaces_earlier() {
+    let field = FieldBuilder::<String>::default()
+      .filters(vec![FilterOp::Uppercase])
+      .filter(FilterOp::Trim)
+      .build()
+      .unwrap();
+    assert_eq!(field.filter_ref(" a "), "a");
+  }
+
+  #[test]
+  fn test_nested_chain_steps_all_apply() {
+    let field = FieldBuilder::<String>::default()
+      .filters(vec![
+        FilterOp::Trim,
+        FilterOp::Lowercase.then(FilterOp::Truncate { max_length: 2 }),
+      ])
+      .build()
+      .unwrap();
+    assert_eq!(field.filter("  HELLO ".to_string()), "he");
+  }
+
+  #[test]
+  fn test_try_filter_composed_and_short_circuit() {
+    let field = FieldBuilder::<String>::default()
+      .try_filter(FilterOp::Trim.try_then(TryFilterOp::ToInt))
+      .build()
+      .unwrap();
+    assert_eq!(field.sanitize("  +7 ".to_string()).unwrap(), "7");
+    assert_eq!(field.try_filter_ref("  +7 ").unwrap(), "7");
+    assert!(field.sanitize("seven".to_string()).is_err());
+  }
+
+  #[test]
+  fn test_try_filter_accepts_filter_op() {
+    let field = FieldBuilder::<String>::default()
+      .try_filter(FilterOp::Uppercase)
+      .build()
+      .unwrap();
+    assert_eq!(field.try_filter("a".to_string()).unwrap(), "A");
+  }
+
+  #[test]
+  fn test_serde_round_trip_single_and_chain() {
+    let field = FieldBuilder::<String>::default()
+      .filter(FilterOp::Trim)
+      .try_filters(vec![TryFilterOp::ToInt])
+      .build()
+      .unwrap();
+    let json = serde_json::to_value(&field).unwrap();
+    assert_eq!(json["filter"], serde_json::json!({ "type": "Trim" }));
+    assert_eq!(
+      json["try_filter"],
+      serde_json::json!({ "type": "Chain", "config": [{ "type": "ToInt" }] })
+    );
+    let back: Field<String> = serde_json::from_value(json).unwrap();
+    assert_eq!(back, field);
   }
 }

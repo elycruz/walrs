@@ -19,10 +19,12 @@
 //! use walrs_fieldfilter::Rule;
 //! use std::sync::Arc;
 //!
-//! // Create a field with filters and rule (use Rule::All for multiple rules)
+//! // Create a field with filters and rule (use Rule::All for multiple rules).
+//! // `.filter(..)` takes one (possibly composed) filter; `.filters(vec![..])` takes a
+//! // list. Likewise `.rule(..)` / `.rules(vec![..])` and `.try_filter(..)` / `.try_filters(vec![..])`.
 //! let email_field = FieldBuilder::<String>::default()
 //!     .name("email".to_string())
-//!     .filters(vec![FilterOp::Trim, FilterOp::Lowercase])
+//!     .filter(FilterOp::Trim.then(FilterOp::Lowercase))
 //!     .rule(Rule::Required.and(Rule::Email(Default::default())))
 //!     .build()
 //!     .unwrap();

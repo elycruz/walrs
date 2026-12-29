@@ -71,6 +71,18 @@ fn main() {
   println!("   Filtered: '{}'", filtered);
   println!("   Validation: {:?}", email_field.validate_ref(&filtered));
 
+  // Same filters, composed with `FilterOp::then` and set via `.filter(..)`
+  let composed_email_field = FieldBuilder::<String>::default()
+    .name("email")
+    .rule(Rule::Required.and(Rule::Email(Default::default())))
+    .filter(FilterOp::Trim.then(FilterOp::Lowercase))
+    .build()
+    .unwrap();
+  println!(
+    "   Filtered (composed with .then): '{}'",
+    composed_email_field.filter(messy_email.clone())
+  );
+
   // Example 4: Sanitize (filter + validate in one step)
   println!("\n4. Using sanitize() for filter + validate:");
   let input = "  ADMIN@COMPANY.ORG  ".to_string();
