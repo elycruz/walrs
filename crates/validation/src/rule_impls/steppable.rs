@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 
 use crate::rule::{Rule, RuleResult};
-use crate::traits::{IsEmpty, Validate, ValidateRef};
+use crate::traits::{IsEmpty, Validate, ValidateRef, ValidateRefAll};
 use crate::{SteppableValue, Violation, ViolationType};
 
 impl<T: SteppableValue + IsEmpty> Rule<T> {
@@ -253,6 +253,12 @@ impl<T: SteppableValue + IsEmpty + Clone> ValidateRef<T> for Rule<T> {
   }
 }
 
+impl<T: SteppableValue + IsEmpty + Clone> ValidateRefAll<T> for Rule<T> {
+  fn validate_ref_all(&self, value: &T) -> Result<(), crate::Violations> {
+    self.validate_step_all(*value)
+  }
+}
+
 impl<T: SteppableValue + IsEmpty + Clone> ValidateRef<Option<T>> for Rule<T> {
   fn validate_ref(&self, value: &Option<T>) -> crate::ValidatorResult {
     match value {
@@ -363,6 +369,51 @@ impl<T: SteppableValue + IsEmpty + Clone + Send + Sync> Rule<T> {
         other => other.validate_step_inner(value, inherited_locale),
       }
     })
+  }
+}
+
+#[cfg(feature = "async")]
+impl<T: SteppableValue + IsEmpty + Clone + Send + Sync> Rule<T> {
+  /// Validates a numeric value asynchronously and collects all violations.
+  pub(crate) async fn validate_step_all_async(&self, value: T) -> Result<(), crate::Violations> {
+    let mut violations = crate::Violations::default();
+    self
+      .collect_violations_async(value, None, &mut violations)
+      .await;
+    if violations.is_empty() {
+      Ok(())
+    } else {
+      Err(violations)
+    }
+  }
+
+  /// Async counterpart of `collect_violations`.
+  fn collect_violations_async<'a>(
+    &'a self,
+    value: T,
+    inherited_locale: Option<&'a str>,
+    violations: &'a mut crate::Violations,
+  ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>>
+  where
+    T: 'a,
+  {
+    collect_violations_async!(
+      self,
+      value,
+      inherited_locale,
+      violations,
+      collect = collect_violations_async,
+      leaf = validate_step_async_inner,
+      when = |condition| condition.evaluate(&value),
+      message_value = &value,
+    )
+  }
+}
+
+#[cfg(feature = "async")]
+impl<T: SteppableValue + IsEmpty + Clone + Send + Sync> crate::ValidateRefAllAsync<T> for Rule<T> {
+  async fn validate_ref_all_async(&self, value: &T) -> Result<(), crate::Violations> {
+    self.validate_step_all_async(*value).await
   }
 }
 

@@ -17,6 +17,28 @@ Initial crates.io release. The notes below describe changes that landed on
   `ValidatorResult` is re-exported at the root. `#[derive(Fieldset)]` output
   resolves through these, so neither crate needs to be a direct dependency.
 
+### Added — [issue #324](https://github.com/elycruz/walrs/issues/324)
+
+- `Field<T>` operations (`filter`, `try_filter`, `validate`, `sanitize`, their
+  `_ref` forms and the async variants) now work for every `FieldValue` type —
+  the integer and float primitives, `bool` and `char` — not just `String`.
+
+### Changed (breaking) — [issue #324](https://github.com/elycruz/walrs/issues/324)
+
+- `FieldValue` is sealed and can no longer be implemented outside the crate.
+- `Field`'s `_ref` methods take `&T::Ref` (`&str` for `Field<String>`, as before).
+
+### Changed — [issue #326](https://github.com/elycruz/walrs/issues/326)
+
+- `Field::break_on_failure` now takes effect and defaults to `true`, so
+  `validate*` and `sanitize*` return the first violation, as before. Set it to
+  `false` to collect every violation of the rule. Previously the flag
+  defaulted to `false` and was ignored.
+
+### Fixed — [issue #327](https://github.com/elycruz/walrs/issues/327)
+
+- `Field` deserializes when `break_on_failure` is omitted (it defaults to `true`).
+
 ### Changed (breaking) — [issue #319](https://github.com/elycruz/walrs/issues/319)
 
 - `Field::filters: Option<Vec<FilterOp<T>>>` is now `Field::filter: Option<FilterOp<T>>`,

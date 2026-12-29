@@ -16,6 +16,12 @@ Initial crates.io release. The notes below describe changes that landed on
   for the string-only variants (`ToBool`, `ToInt`, `ToFloat`, `UrlDecode`)
   instead of panicking.
 
+### Added — [issue #324](https://github.com/elycruz/walrs/issues/324)
+
+- `FilterOp<T>::apply` and `TryFilterOp<T>::try_apply` (and `Filter<T>` for
+  `FilterOp<T>`) are implemented for every integer and float primitive, `bool`
+  and `char`; previously only `i32`, `i64`, `u32`, `u64`, `usize`, `f32`, `f64`.
+
 Removes the dynamic `Value` path. See
 [`md/plans/2026-04-25-dynamic-path-removal.md`](https://github.com/elycruz/walrs/blob/main/md/plans/2026-04-25-dynamic-path-removal.md)
 and [issue #267](https://github.com/elycruz/walrs/issues/267) for context.

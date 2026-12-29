@@ -5,38 +5,160 @@
 //! a unified, serializable design.
 
 use serde::{Deserialize, Serialize};
-use std::borrow::Cow;
-use walrs_filter::{FilterOp, TryFilterOp};
+use std::borrow::{Borrow, Cow};
+use walrs_filter::{FilterError, FilterOp, TryFilterOp};
 #[allow(deprecated)]
-use walrs_validation::{Rule, ValidateRef, Violation, Violations};
+use walrs_validation::{Rule, ValidateRef, ValidateRefAll, Violation, Violations};
 
 #[cfg(feature = "async")]
-use walrs_validation::ValidateRefAsync;
+use std::future::Future;
+#[cfg(feature = "async")]
+use walrs_validation::{ValidateRefAllAsync, ValidateRefAsync};
+
+mod sealed {
+  pub trait Sealed {}
+}
 
 /// An owned field value type, paired with the borrowed form its rules validate.
 ///
 /// `Field<T>` stores, filters and returns owned `T` values, while its
 /// [`Rule`] is written against the borrowed form (`Rule<str>` for
 /// `Field<String>`), so custom rule functions receive `&str`.
-pub trait FieldValue: Clone {
+///
+/// Implemented for `String`, the integer and float primitives, `bool` and
+/// `char`. The trait is sealed: its hidden methods are how `Field<T>` filters
+/// and validates each supported type.
+pub trait FieldValue: Clone + Borrow<<Self as FieldValue>::Ref> + sealed::Sealed {
   /// The borrowed form rules validate (`str` for `String`).
   type Ref: ?Sized + ToOwned<Owned = Self>;
+
+  /// Applies infallible filters in order.
+  #[doc(hidden)]
+  fn apply_filters(filters: &[FilterOp<Self>], value: Self) -> Self;
+
+  /// Applies a single fallible filter.
+  #[doc(hidden)]
+  fn try_apply_filter(filter: &TryFilterOp<Self>, value: Self) -> Result<Self, FilterError>;
+
+  /// Validates against `rule`, stopping at the first violation.
+  #[doc(hidden)]
+  fn validate_rule(rule: &Rule<Self::Ref>, value: &Self::Ref) -> Result<(), Violation>;
+
+  /// Validates against `rule`, collecting every violation.
+  #[doc(hidden)]
+  fn validate_rule_all(rule: &Rule<Self::Ref>, value: &Self::Ref) -> Result<(), Violations>;
+
+  /// Async counterpart of [`validate_rule`](Self::validate_rule).
+  #[cfg(feature = "async")]
+  #[doc(hidden)]
+  fn validate_rule_async(
+    rule: &Rule<Self::Ref>,
+    value: &Self::Ref,
+  ) -> impl Future<Output = Result<(), Violation>> + Send;
+
+  /// Async counterpart of [`validate_rule_all`](Self::validate_rule_all).
+  #[cfg(feature = "async")]
+  #[doc(hidden)]
+  fn validate_rule_all_async(
+    rule: &Rule<Self::Ref>,
+    value: &Self::Ref,
+  ) -> impl Future<Output = Result<(), Violations>> + Send;
 }
+
+impl sealed::Sealed for String {}
 
 impl FieldValue for String {
   type Ref = str;
+
+  fn apply_filters(filters: &[FilterOp<Self>], value: String) -> String {
+    let mut result = value;
+    for f in filters {
+      match f.apply_ref(&result) {
+        Cow::Borrowed(_) => {} // No change, keep result as-is
+        Cow::Owned(s) => result = s,
+      }
+    }
+    result
+  }
+
+  fn try_apply_filter(filter: &TryFilterOp<Self>, value: Self) -> Result<Self, FilterError> {
+    filter.try_apply(value)
+  }
+
+  fn validate_rule(rule: &Rule<str>, value: &str) -> Result<(), Violation> {
+    rule.validate_ref(value)
+  }
+
+  fn validate_rule_all(rule: &Rule<str>, value: &str) -> Result<(), Violations> {
+    rule.validate_ref_all(value)
+  }
+
+  #[cfg(feature = "async")]
+  fn validate_rule_async(
+    rule: &Rule<str>,
+    value: &str,
+  ) -> impl Future<Output = Result<(), Violation>> + Send {
+    rule.validate_ref_async(value)
+  }
+
+  #[cfg(feature = "async")]
+  fn validate_rule_all_async(
+    rule: &Rule<str>,
+    value: &str,
+  ) -> impl Future<Output = Result<(), Violations>> + Send {
+    rule.validate_ref_all_async(value)
+  }
 }
 
-/// Implements [`FieldValue`] for types that are their own borrowed form.
-macro_rules! impl_field_value_identity {
+/// Implements [`FieldValue`] for scalar types, which are their own borrowed form.
+macro_rules! impl_field_value_scalar {
   ($($t:ty),+ $(,)?) => {
-    $(impl FieldValue for $t {
-      type Ref = $t;
-    })+
+    $(
+      impl sealed::Sealed for $t {}
+
+      impl FieldValue for $t {
+        type Ref = $t;
+
+        fn apply_filters(filters: &[FilterOp<Self>], value: Self) -> Self {
+          filters.iter().fold(value, |v, f| f.apply(v))
+        }
+
+        fn try_apply_filter(
+          filter: &TryFilterOp<Self>,
+          value: Self,
+        ) -> Result<Self, FilterError> {
+          filter.try_apply(value)
+        }
+
+        fn validate_rule(rule: &Rule<Self>, value: &Self) -> Result<(), Violation> {
+          rule.validate_ref(value)
+        }
+
+        fn validate_rule_all(rule: &Rule<Self>, value: &Self) -> Result<(), Violations> {
+          rule.validate_ref_all(value)
+        }
+
+        #[cfg(feature = "async")]
+        fn validate_rule_async(
+          rule: &Rule<Self>,
+          value: &Self,
+        ) -> impl Future<Output = Result<(), Violation>> + Send {
+          rule.validate_ref_async(value)
+        }
+
+        #[cfg(feature = "async")]
+        fn validate_rule_all_async(
+          rule: &Rule<Self>,
+          value: &Self,
+        ) -> impl Future<Output = Result<(), Violations>> + Send {
+          rule.validate_ref_all_async(value)
+        }
+      }
+    )+
   };
 }
 
-impl_field_value_identity!(
+impl_field_value_scalar!(
   i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize, f32, f64, bool, char,
 );
 
@@ -46,6 +168,7 @@ impl_field_value_identity!(
 /// replacing the old `Input`/`RefInput` split. It supports:
 ///
 /// - Rule-based validation using the `Rule` enum (`Rule<str>` for `Field<String>`)
+/// - String and scalar values: `String`, the integer and float primitives, `bool`, `char`
 /// - Filter-based transformation using the `FilterOp<T>` enum
 /// - Fallible filter-based transformation using the `TryFilterOp<T>` enum
 /// - Builder pattern via `FieldBuilder`
@@ -131,9 +254,16 @@ where
   #[builder(default = "None")]
   pub try_filter: Option<TryFilterOp<T>>,
 
-  /// When true, stops validation at the first error.
-  #[builder(default = "false")]
+  /// When true (the default), validation stops at the first violation. When
+  /// false, every violation of the rule is collected and returned.
+  #[serde(default = "default_break_on_failure")]
+  #[builder(default = "true")]
   pub break_on_failure: bool,
+}
+
+/// Serde default for [`Field::break_on_failure`].
+fn default_break_on_failure() -> bool {
+  true
 }
 
 impl<T: FieldValue> Default for Field<T> {
@@ -144,7 +274,7 @@ impl<T: FieldValue> Default for Field<T> {
       rule: None,
       filter: None,
       try_filter: None,
-      break_on_failure: false,
+      break_on_failure: true,
     }
   }
 }
@@ -260,64 +390,7 @@ impl<T: FieldValue> Field<T> {
 }
 
 // ============================================================================
-// FieldOps trait — private abstraction for Field<String>
-// ============================================================================
-
-/// Private trait for `Field<String>` method bodies.
-trait FieldOps: FieldValue {
-  /// Apply infallible filters starting from a reference, returning owned.
-  fn apply_filters_from_ref(filters: &[FilterOp<Self>], value: &Self::Ref) -> Self;
-
-  /// Apply infallible filters to an owned value.
-  fn apply_filters(filters: &[FilterOp<Self>], value: Self) -> Self;
-
-  /// Clone/convert from reference to owned.
-  fn ref_to_owned(value: &Self::Ref) -> Self;
-
-  /// Apply a single fallible filter to an owned value.
-  fn try_apply_filter(
-    filter: &TryFilterOp<Self>,
-    value: Self,
-  ) -> Result<Self, walrs_filter::FilterError>;
-}
-
-impl FieldOps for String {
-  fn apply_filters_from_ref(filters: &[FilterOp<Self>], value: &str) -> String {
-    let mut result = value.to_string();
-    for f in filters {
-      match f.apply_ref(&result) {
-        Cow::Borrowed(_) => {} // No change, keep result as-is
-        Cow::Owned(s) => result = s,
-      }
-    }
-    result
-  }
-
-  fn apply_filters(filters: &[FilterOp<Self>], value: String) -> String {
-    let mut result = value;
-    for f in filters {
-      match f.apply_ref(&result) {
-        Cow::Borrowed(_) => {} // No change, keep result as-is
-        Cow::Owned(s) => result = s,
-      }
-    }
-    result
-  }
-
-  fn ref_to_owned(value: &str) -> String {
-    value.to_string()
-  }
-
-  fn try_apply_filter(
-    filter: &TryFilterOp<Self>,
-    value: Self,
-  ) -> Result<Self, walrs_filter::FilterError> {
-    filter.try_apply(value)
-  }
-}
-
-// ============================================================================
-// Private generic helper functions
+// Private helpers
 // ============================================================================
 
 /// Views a filter as the steps to run: a top-level `Chain`'s ops, or the op
@@ -338,235 +411,178 @@ fn try_filter_steps<T>(op: &TryFilterOp<T>) -> &[TryFilterOp<T>] {
   }
 }
 
-fn filter_ref_impl<T: FieldOps>(field: &Field<T>, value: &T::Ref) -> T {
-  match &field.filter {
-    Some(filter) => T::apply_filters_from_ref(filter_steps(filter), value),
-    None => T::ref_to_owned(value),
-  }
-}
-
-fn filter_impl<T: FieldOps>(field: &Field<T>, value: T) -> T {
-  match &field.filter {
-    Some(filter) => T::apply_filters(filter_steps(filter), value),
-    None => value,
-  }
-}
-
-fn try_filter_ref_impl<T: FieldOps>(field: &Field<T>, value: &T::Ref) -> Result<T, Violations> {
-  match &field.try_filter {
-    Some(try_filter) => {
-      let mut result = T::ref_to_owned(value);
-      for f in try_filter_steps(try_filter) {
-        result = T::try_apply_filter(f, result).map_err(|e| -> Violations {
-          let violation: Violation = e.into();
-          Violations::new(vec![violation])
-        })?;
-      }
-      Ok(result)
-    }
-    None => Ok(T::ref_to_owned(value)),
-  }
-}
-
-fn try_filter_impl<T: FieldOps>(field: &Field<T>, value: T) -> Result<T, Violations> {
-  match &field.try_filter {
-    Some(try_filter) => {
-      let mut result = value;
-      for f in try_filter_steps(try_filter) {
-        result = T::try_apply_filter(f, result).map_err(|e| -> Violations {
-          let violation: Violation = e.into();
-          Violations::new(vec![violation])
-        })?;
-      }
-      Ok(result)
-    }
-    None => Ok(value),
-  }
-}
-
-fn validate_ref_impl<T: FieldOps, V: ?Sized>(field: &Field<T>, value: &V) -> Result<(), Violations>
-where
-  Rule<T::Ref>: ValidateRef<V>,
-{
-  match &field.rule {
-    Some(rule) => {
-      // Apply locale to rule if set, then validate via trait method
-      // @todo `locale` should be set directly on `rule`.
-      let result = if let Some(locale) = &field.locale {
-        rule
-          .clone()
-          .with_locale(locale.as_ref())
-          .validate_ref(value)
-      } else {
-        rule.validate_ref(value)
-      };
-      result.map_err(|v| {
-        let mut violations = Violations::empty();
-        violations.push(v);
-        violations
-      })
-    }
-    None => Ok(()),
-  }
-}
-
-fn sanitize_impl<T: FieldOps>(field: &Field<T>, value: T) -> Result<T, Violations>
-where
-  Rule<T::Ref>: ValidateRef<T>,
-{
-  let filtered = filter_impl(field, value);
-  let filtered = try_filter_impl(field, filtered)?;
-  validate_ref_impl(field, &filtered)?;
-  Ok(filtered)
-}
-
-#[cfg(feature = "async")]
-async fn validate_ref_async_impl<T: FieldOps, V: ?Sized + Sync>(
-  field: &Field<T>,
-  value: &V,
-) -> Result<(), Violations>
-where
-  Rule<T::Ref>: ValidateRefAsync<V>,
-{
-  match &field.rule {
-    Some(rule) => {
-      let result = if let Some(locale) = &field.locale {
-        rule
-          .clone()
-          .with_locale(locale.as_ref())
-          .validate_ref_async(value)
-          .await
-      } else {
-        rule.validate_ref_async(value).await
-      };
-      result.map_err(|v| {
-        let mut violations = Violations::empty();
-        violations.push(v);
-        violations
-      })
-    }
-    None => Ok(()),
-  }
-}
-
-#[cfg(feature = "async")]
-async fn sanitize_async_impl<T: FieldOps + Sync>(
-  field: &Field<T>,
-  value: T,
-) -> Result<T, Violations>
-where
-  Rule<T::Ref>: ValidateRefAsync<T>,
-{
-  let filtered = filter_impl(field, value);
-  let filtered = try_filter_impl(field, filtered)?;
-  validate_ref_async_impl(field, &filtered).await?;
-  Ok(filtered)
-}
-
 // ============================================================================
-// String Field Implementation
+// Field operations
 // ============================================================================
 
-impl Field<String> {
-  /// Apply all filters to a `&str` reference, returning an owned `String`.
+impl<T: FieldValue> Field<T> {
+  /// Apply all filters to a borrowed value (`&str` for `Field<String>`),
+  /// returning an owned `T`.
   ///
-  /// Prefer this method when you already have a `&str`, avoiding an
+  /// Prefer this method when you already have a reference, avoiding an
   /// allocation at the call site.
-  pub fn filter_ref(&self, value: &str) -> String {
-    filter_ref_impl(self, value)
+  pub fn filter_ref(&self, value: &T::Ref) -> T {
+    self.filter(value.to_owned())
   }
 
   /// Apply all filters to the value sequentially.
-  pub fn filter(&self, value: String) -> String {
-    filter_impl(self, value)
+  pub fn filter(&self, value: T) -> T {
+    match &self.filter {
+      Some(filter) => T::apply_filters(filter_steps(filter), value),
+      None => value,
+    }
   }
 
-  /// Apply all fallible filters to a `&str` reference.
+  /// Apply all fallible filters to a borrowed value.
   ///
   /// Returns `Ok(filtered_value)` if all filters succeed, or `Err(Violations)` with
   /// the filter error converted to a `Violation`.
-  pub fn try_filter_ref(&self, value: &str) -> Result<String, Violations> {
-    try_filter_ref_impl(self, value)
+  pub fn try_filter_ref(&self, value: &T::Ref) -> Result<T, Violations> {
+    self.try_filter(value.to_owned())
   }
 
-  /// Apply all fallible filters to an owned `String`.
+  /// Apply all fallible filters to an owned value.
   ///
   /// Returns `Ok(filtered_value)` if all filters succeed, or `Err(Violations)` with
   /// the filter error converted to a `Violation`.
-  pub fn try_filter(&self, value: String) -> Result<String, Violations> {
-    try_filter_impl(self, value)
+  pub fn try_filter(&self, value: T) -> Result<T, Violations> {
+    match &self.try_filter {
+      Some(try_filter) => {
+        let mut result = value;
+        for f in try_filter_steps(try_filter) {
+          result = T::try_apply_filter(f, result).map_err(|e| -> Violations {
+            let violation: Violation = e.into();
+            Violations::new(vec![violation])
+          })?;
+        }
+        Ok(result)
+      }
+      None => Ok(value),
+    }
   }
 
-  /// Validate the value against the rule, short-circuiting on the first violation.
+  /// Validate the value against the rule.
   ///
-  /// Accepts a `&str` directly, avoiding any allocation at the call site.
+  /// Takes the borrowed form (`&str` for `Field<String>`, `&i64` for
+  /// `Field<i64>`), avoiding any allocation at the call site.
   ///
-  /// Returns `Ok(())` if the rule passes, or `Err(Violations)` with the first failure.
+  /// Returns `Ok(())` if the rule passes, or `Err(Violations)` with the first
+  /// violation — or every violation when `break_on_failure` is `false`.
   /// If the field has a locale set, it is applied to the rule for internationalized
   /// error messages.
-  /// Whether the calling context stops processing further fields on failure is
-  /// controlled by the `break_on_failure` flag (used by `Fieldset`).
-  pub fn validate_ref(&self, value: &str) -> Result<(), Violations> {
-    validate_ref_impl(self, value)
+  ///
+  /// # Example
+  ///
+  /// ```rust
+  /// use walrs_fieldfilter::{FieldBuilder, FilterOp, Rule};
+  ///
+  /// let age = FieldBuilder::<i64>::default()
+  ///     .filter(FilterOp::Clamp { min: 0, max: 150 })
+  ///     .rule(Rule::Min(18))
+  ///     .build()
+  ///     .unwrap();
+  ///
+  /// assert!(age.validate_ref(&21).is_ok());
+  /// assert!(age.validate(17).is_err());
+  /// assert_eq!(age.sanitize(200).unwrap(), 150);
+  /// ```
+  pub fn validate_ref(&self, value: &T::Ref) -> Result<(), Violations> {
+    match &self.rule {
+      Some(rule) => {
+        // Apply locale to rule if set, then validate via trait method
+        // @todo `locale` should be set directly on `rule`.
+        let localized;
+        let rule = match &self.locale {
+          Some(locale) => {
+            localized = rule.clone().with_locale(locale.as_ref());
+            &localized
+          }
+          None => rule,
+        };
+        if self.break_on_failure {
+          T::validate_rule(rule, value).map_err(Violations::from)
+        } else {
+          T::validate_rule_all(rule, value)
+        }
+      }
+      None => Ok(()),
+    }
   }
 
-  /// Validate an owned `String`. Custom rule functions receive it without a copy.
-  pub fn validate(&self, value: String) -> Result<(), Violations> {
-    validate_ref_impl(self, &value)
+  /// Validate an owned value. Custom rule functions receive it without a copy.
+  pub fn validate(&self, value: T) -> Result<(), Violations> {
+    self.validate_ref(value.borrow())
   }
 
   /// Filter the value and then validate it.
   ///
   /// Applies infallible filters first, then fallible filters, then validates.
   /// Returns `Ok(filtered_value)` if all steps pass, or `Err(Violations)`.
-  pub fn sanitize(&self, value: String) -> Result<String, Violations> {
-    sanitize_impl(self, value)
+  pub fn sanitize(&self, value: T) -> Result<T, Violations> {
+    let filtered = self.try_filter(self.filter(value))?;
+    self.validate_ref(filtered.borrow())?;
+    Ok(filtered)
   }
 
-  /// Filter a `&str` and then validate the result.
+  /// Filter a borrowed value and then validate the result.
   ///
-  /// Like [`sanitize`](Self::sanitize) but starts from a `&str` reference,
-  /// avoiding the need for the caller to allocate a `String` up-front.
-  pub fn sanitize_ref(&self, value: &str) -> Result<String, Violations> {
-    let filtered = self.filter_ref(value);
-    let filtered = self.try_filter(filtered)?;
-    validate_ref_impl(self, &filtered)?;
-    Ok(filtered)
+  /// Like [`sanitize`](Self::sanitize) but starts from a reference,
+  /// avoiding the need for the caller to allocate an owned value up-front.
+  pub fn sanitize_ref(&self, value: &T::Ref) -> Result<T, Violations> {
+    self.sanitize(value.to_owned())
   }
 }
 
 // ============================================================================
-// Async Field Implementations
+// Async Field operations
 // ============================================================================
 
 #[cfg(feature = "async")]
-impl Field<String> {
+impl<T: FieldValue> Field<T> {
   /// Validate the value asynchronously against the rule.
   ///
   /// Works like [`validate_ref`](Self::validate_ref) but supports
   /// `Rule::CustomAsync` validators.
-  pub async fn validate_ref_async(&self, value: &str) -> Result<(), Violations> {
-    validate_ref_async_impl(self, value).await
+  pub async fn validate_ref_async(&self, value: &T::Ref) -> Result<(), Violations> {
+    match &self.rule {
+      Some(rule) => {
+        let localized;
+        let rule = match &self.locale {
+          Some(locale) => {
+            localized = rule.clone().with_locale(locale.as_ref());
+            &localized
+          }
+          None => rule,
+        };
+        if self.break_on_failure {
+          T::validate_rule_async(rule, value)
+            .await
+            .map_err(Violations::from)
+        } else {
+          T::validate_rule_all_async(rule, value).await
+        }
+      }
+      None => Ok(()),
+    }
   }
 
-  /// Validate a `String` value asynchronously.
-  pub async fn validate_async(&self, value: String) -> Result<(), Violations> {
-    validate_ref_async_impl(self, &value).await
+  /// Validate an owned value asynchronously.
+  pub async fn validate_async(&self, value: T) -> Result<(), Violations> {
+    self.validate_ref_async(value.borrow()).await
   }
 
   /// Filter the value synchronously (infallible + fallible), then validate asynchronously.
   ///
   /// Returns `Ok(filtered_value)` if all steps pass, or `Err(Violations)`.
-  pub async fn sanitize_async(&self, value: String) -> Result<String, Violations> {
-    sanitize_async_impl(self, value).await
+  pub async fn sanitize_async(&self, value: T) -> Result<T, Violations> {
+    let filtered = self.try_filter(self.filter(value))?;
+    self.validate_ref_async(filtered.borrow()).await?;
+    Ok(filtered)
   }
 
-  /// Like [`sanitize_async`](Self::sanitize_async) but starts from a `&str` reference.
-  pub async fn sanitize_ref_async(&self, value: &str) -> Result<String, Violations> {
-    let filtered = self.filter_ref(value);
-    let filtered = self.try_filter(filtered)?;
-    validate_ref_async_impl(self, &filtered).await?;
-    Ok(filtered)
+  /// Like [`sanitize_async`](Self::sanitize_async) but starts from a reference.
+  pub async fn sanitize_ref_async(&self, value: &T::Ref) -> Result<T, Violations> {
+    self.sanitize_async(value.to_owned()).await
   }
 }
 
@@ -668,24 +684,65 @@ mod tests {
 
   #[test]
   fn test_break_on_failure() {
-    // `break_on_failure` signals the Fieldset to stop processing further
-    // fields when this field fails; the `validate` method itself always
-    // short-circuits on the first encountered violation.
-    let field = FieldBuilder::<String>::default()
-      .rule(
-        Rule::Required
-          .and(Rule::MinLength(5))
-          .and(Rule::MaxLength(10)),
-      )
-      .break_on_failure(true)
+    let build = |break_on_failure: bool| {
+      FieldBuilder::<String>::default()
+        .rule(
+          Rule::Required
+            .and(Rule::MinLength(5))
+            .and(Rule::Email(Default::default())),
+        )
+        .break_on_failure(break_on_failure)
+        .build()
+        .unwrap()
+    };
+
+    // false: every violation is collected.
+    let all = build(false).validate_ref("ab").unwrap_err();
+    assert_eq!(all.len(), 2);
+    assert_eq!(build(false).sanitize_ref("ab").unwrap_err().len(), 2);
+
+    // true (the default): stops at the first violation.
+    let first = build(true).validate_ref("ab").unwrap_err();
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0], all[0]);
+    assert!(Field::<String>::default().break_on_failure);
+    assert!(
+      FieldBuilder::<String>::default()
+        .build()
+        .unwrap()
+        .break_on_failure
+    );
+
+    assert!(build(false).validate_ref("user@example.com").is_ok());
+    assert!(build(true).validate_ref("user@example.com").is_ok());
+  }
+
+  #[test]
+  fn test_break_on_failure_with_locale_and_scalar() {
+    let field = FieldBuilder::<i64>::default()
+      .locale("es")
+      .rules(vec![Rule::Min(10), Rule::Step(4)])
+      .break_on_failure(false)
       .build()
       .unwrap();
+    assert_eq!(field.validate(3).unwrap_err().len(), 2);
 
-    // Empty string fails on the first encountered violation
-    let result = field.validate_ref("");
-    assert!(result.is_err());
-    let violations = result.unwrap_err();
-    assert_eq!(violations.len(), 1); // Always returns the first violation only
+    let mut strict = field.clone();
+    strict.break_on_failure = true;
+    assert_eq!(strict.validate(3).unwrap_err().len(), 1);
+  }
+
+  #[test]
+  fn test_field_deserializes_without_break_on_failure() {
+    let empty: Field<String> = serde_json::from_str("{}").unwrap();
+    assert_eq!(empty, Field::default());
+
+    let rule_only: Field<String> = serde_json::from_str(r#"{"rule":{"type":"required"}}"#).unwrap();
+    assert_eq!(rule_only.rule, Some(Rule::Required));
+    assert!(rule_only.break_on_failure);
+
+    let explicit: Field<String> = serde_json::from_str(r#"{"break_on_failure":false}"#).unwrap();
+    assert!(!explicit.break_on_failure);
   }
 
   #[test]
@@ -933,6 +990,131 @@ mod tests {
     // locale preserved when rule is None
     assert!(field.locale.is_some());
     assert!(field.rule.is_none());
+  }
+}
+
+#[cfg(test)]
+mod scalar_field_tests {
+  use super::*;
+  use std::sync::Arc;
+
+  #[test]
+  fn test_integer_field_filter_validate_sanitize() {
+    let field = FieldBuilder::<i64>::default()
+      .filter(FilterOp::Clamp { min: 0, max: 150 })
+      .rule(Rule::Min(18).and(Rule::Step(3)))
+      .build()
+      .unwrap();
+
+    assert_eq!(field.filter(200), 150);
+    assert_eq!(field.filter_ref(&-5), 0);
+    assert!(field.validate_ref(&21).is_ok());
+    assert!(field.validate(17).is_err());
+    assert!(field.validate(20).is_err()); // not a multiple of 3
+    assert_eq!(field.sanitize(200).unwrap(), 150);
+    assert_eq!(field.sanitize_ref(&21).unwrap(), 21);
+    assert!(field.sanitize(-5).is_err()); // clamped to 0, below Min(18)
+  }
+
+  #[test]
+  fn test_integer_field_try_filter() {
+    let field = FieldBuilder::<u8>::default()
+      .try_filters(vec![
+        FilterOp::Clamp { min: 1, max: 9 }.into(),
+        TryFilterOp::TryCustom(Arc::new(|v: u8| {
+          if v == 5 {
+            Err(FilterError::new("five is not allowed"))
+          } else {
+            Ok(v * 2)
+          }
+        })),
+      ])
+      .build()
+      .unwrap();
+
+    assert_eq!(field.try_filter(200).unwrap(), 18);
+    assert_eq!(field.try_filter_ref(&2).unwrap(), 4);
+    let err = field.sanitize(5).unwrap_err();
+    assert!(err[0].message().contains("five is not allowed"));
+  }
+
+  #[test]
+  fn test_string_only_try_filter_on_scalar_field_errors() {
+    let field = FieldBuilder::<i32>::default()
+      .try_filter(TryFilterOp::ToInt)
+      .build()
+      .unwrap();
+    assert!(field.try_filter(1).is_err());
+  }
+
+  #[test]
+  fn test_float_field() {
+    let field = FieldBuilder::<f64>::default()
+      .filter(FilterOp::Clamp { min: 0.0, max: 1.0 })
+      .rule(Rule::Range {
+        min: 0.25,
+        max: 1.0,
+      })
+      .build()
+      .unwrap();
+
+    assert_eq!(field.sanitize(7.5).unwrap(), 1.0);
+    assert!(field.sanitize(0.1).is_err());
+  }
+
+  #[test]
+  fn test_bool_and_char_fields() {
+    let agreed = FieldBuilder::<bool>::default()
+      .rule(Rule::Custom(Arc::new(|v: &bool| {
+        if *v {
+          Ok(())
+        } else {
+          Err(Violation::value_missing())
+        }
+      })))
+      .build()
+      .unwrap();
+    assert!(agreed.validate(true).is_ok());
+    assert!(agreed.sanitize(false).is_err());
+
+    let grade = FieldBuilder::<char>::default()
+      .filter(FilterOp::Custom(Arc::new(|c: char| c.to_ascii_uppercase())))
+      .rule(Rule::Range { min: 'A', max: 'F' })
+      .build()
+      .unwrap();
+    assert_eq!(grade.sanitize('b').unwrap(), 'B');
+    assert!(grade.validate_ref(&'z').is_err());
+  }
+
+  #[test]
+  fn test_scalar_field_without_rule_or_filter_passes_through() {
+    let field = FieldBuilder::<usize>::default().build().unwrap();
+    assert_eq!(field.sanitize(7).unwrap(), 7);
+    assert_eq!(field.try_filter_ref(&7).unwrap(), 7);
+  }
+
+  #[test]
+  fn test_scalar_field_locale_applies() {
+    let field = FieldBuilder::<i32>::default()
+      .locale("es")
+      .rule(Rule::Max(3))
+      .build()
+      .unwrap();
+    assert!(field.validate(4).is_err());
+    assert!(field.validate(3).is_ok());
+  }
+
+  #[test]
+  fn test_scalar_field_serde_round_trip() {
+    let field = FieldBuilder::<i64>::default()
+      .rule(Rule::Min(1))
+      .filter(FilterOp::Clamp { min: 0, max: 10 })
+      .build()
+      .unwrap();
+    let json = serde_json::to_string(&field).unwrap();
+    let back: Field<i64> = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, field);
+    assert_eq!(back.sanitize(99).unwrap(), 10);
   }
 }
 

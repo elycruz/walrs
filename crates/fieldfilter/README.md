@@ -48,6 +48,23 @@ assert!(required_field.validate("".to_string()).is_err());
 assert!(sanitized_field.validate("hello".to_string()).is_ok());
 ```
 
+`Field<T>` works the same way for the scalar types — every integer and float
+primitive, `bool` and `char` — which are their own borrowed form:
+
+```rust
+use walrs_fieldfilter::{Field, FieldBuilder, FilterOp, Rule};
+
+let age: Field<i64> = FieldBuilder::default()
+    .filter(FilterOp::Clamp { min: 0, max: 150 })
+    .rule(Rule::Min(18))
+    .build()
+    .unwrap();
+
+assert!(age.validate_ref(&21).is_ok());
+assert!(age.validate(17).is_err());
+assert_eq!(age.sanitize(200).unwrap(), 150);
+```
+
 ### FilterOp<T> Enum
 
 Serializable filter operations for value transformation (defined in `walrs_filter`, re-exported here):
