@@ -20,6 +20,24 @@ pub trait ValidateRef<T: ?Sized> {
   fn validate_ref(&self, value: &T) -> ValidatorResult;
 }
 
+/// Trait for validating referenced values and collecting *every* violation.
+///
+/// [`ValidateRef`] stops at the first failing rule; this fail-slow counterpart
+/// walks the whole rule tree and returns all failures.
+///
+/// ```rust
+/// use walrs_validation::{Rule, ValidateRef, ValidateRefAll};
+///
+/// let rule = Rule::<str>::MinLength(5).and(Rule::Email(Default::default()));
+///
+/// assert!(rule.validate_ref("a").is_err()); // first violation only
+/// assert_eq!(rule.validate_ref_all("a").unwrap_err().len(), 2);
+/// assert!(rule.validate_ref_all("user@example.com").is_ok());
+/// ```
+pub trait ValidateRefAll<T: ?Sized> {
+  fn validate_ref_all(&self, value: &T) -> Result<(), crate::Violations>;
+}
+
 use serde::Serialize;
 use std::fmt::Display;
 use std::ops::{Add, Div, Mul, Rem, Sub};
@@ -245,6 +263,16 @@ pub trait ValidateRefAsync<T: ?Sized + Sync> {
     &self,
     value: &T,
   ) -> impl std::future::Future<Output = ValidatorResult> + Send;
+}
+
+/// Async counterpart of [`ValidateRefAll`]: collects every violation, awaiting
+/// `Rule::CustomAsync` rules along the way.
+#[cfg(feature = "async")]
+pub trait ValidateRefAllAsync<T: ?Sized + Sync> {
+  fn validate_ref_all_async(
+    &self,
+    value: &T,
+  ) -> impl std::future::Future<Output = Result<(), crate::Violations>> + Send;
 }
 
 // ============================================================================

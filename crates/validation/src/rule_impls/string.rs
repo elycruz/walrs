@@ -3,7 +3,7 @@ use crate::options::{
   DateOptions, DateRangeOptions, EmailOptions, HostnameOptions, IpOptions, UriOptions, UrlOptions,
 };
 use crate::rule::{Rule, RuleResult};
-use crate::traits::{Validate, ValidateRef};
+use crate::traits::{Validate, ValidateRef, ValidateRefAll};
 
 // ============================================================================
 // URI / IP Validation Helpers
@@ -619,6 +619,12 @@ impl ValidateRef<str> for Rule<str> {
 }
 
 /// Convenience so `rule.validate_ref(&owned_string)` compiles; same as the `&str` entry point.
+impl ValidateRefAll<str> for Rule<str> {
+  fn validate_ref_all(&self, value: &str) -> Result<(), crate::Violations> {
+    self.validate_str_all(value)
+  }
+}
+
 impl ValidateRef<String> for Rule<str> {
   fn validate_ref(&self, value: &String) -> crate::ValidatorResult {
     self.validate_str_inner(value, None)
@@ -731,6 +737,48 @@ impl Rule<str> {
         other => other.validate_str_inner(value, inherited_locale),
       }
     })
+  }
+}
+
+#[cfg(feature = "async")]
+impl Rule<str> {
+  /// Validates a string value asynchronously and collects all violations.
+  pub(crate) async fn validate_str_all_async(&self, value: &str) -> Result<(), crate::Violations> {
+    let mut violations = crate::Violations::default();
+    self
+      .collect_violations_str_async(value, None, &mut violations)
+      .await;
+    if violations.is_empty() {
+      Ok(())
+    } else {
+      Err(violations)
+    }
+  }
+
+  /// Async counterpart of `collect_violations_str`.
+  fn collect_violations_str_async<'a>(
+    &'a self,
+    value: &'a str,
+    inherited_locale: Option<&'a str>,
+    violations: &'a mut crate::Violations,
+  ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
+    collect_violations_async!(
+      self,
+      value,
+      inherited_locale,
+      violations,
+      collect = collect_violations_str_async,
+      leaf = validate_str_async_inner,
+      when = |condition| condition.evaluate_str(value),
+      message_value = value,
+    )
+  }
+}
+
+#[cfg(feature = "async")]
+impl crate::ValidateRefAllAsync<str> for Rule<str> {
+  async fn validate_ref_all_async(&self, value: &str) -> Result<(), crate::Violations> {
+    self.validate_str_all_async(value).await
   }
 }
 

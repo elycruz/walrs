@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 
 use crate::rule::{Rule, RuleResult};
-use crate::traits::{IsEmpty, Validate, ValidateRef};
+use crate::traits::{IsEmpty, Validate, ValidateRef, ValidateRefAll};
 use crate::{ScalarValue, Violation, ViolationType, Violations};
 
 impl<T: ScalarValue + IsEmpty> Rule<T> {
@@ -150,7 +150,6 @@ impl<T: ScalarValue + IsEmpty> Rule<T> {
   ///
   /// Returns `Ok(())` when every rule passes, or `Err(Violations)` containing
   /// every failure discovered during tree traversal.
-  #[allow(dead_code)] // Reserved for a future `validate_all` public API
   pub(crate) fn validate_scalar_all(&self, value: T) -> Result<(), Violations> {
     let mut violations = Violations::default();
     self.collect_violations_scalar(value, None, &mut violations);
@@ -185,7 +184,6 @@ impl<T: ScalarValue + IsEmpty> Rule<T> {
   }
 
   /// Recursively collects all violations into `violations` (fail-slow traversal).
-  #[allow(dead_code)] // Called transitively from validate_scalar_all
   fn collect_violations_scalar(
     &self,
     value: T,
@@ -279,6 +277,18 @@ impl Validate<char> for Rule<char> {
 impl ValidateRef<char> for Rule<char> {
   fn validate_ref(&self, value: &char) -> crate::traits::ValidatorResult {
     self.validate_scalar(*value)
+  }
+}
+
+impl ValidateRefAll<bool> for Rule<bool> {
+  fn validate_ref_all(&self, value: &bool) -> Result<(), Violations> {
+    self.validate_scalar_all(*value)
+  }
+}
+
+impl ValidateRefAll<char> for Rule<char> {
+  fn validate_ref_all(&self, value: &char) -> Result<(), Violations> {
+    self.validate_scalar_all(*value)
   }
 }
 
@@ -421,6 +431,58 @@ impl<T: ScalarValue + IsEmpty + Send + Sync> Rule<T> {
         other => other.validate_scalar_inner(value, inherited_locale),
       }
     })
+  }
+}
+
+#[cfg(feature = "async")]
+impl<T: ScalarValue + IsEmpty + Send + Sync> Rule<T> {
+  /// Validates a scalar value asynchronously and collects all violations.
+  pub(crate) async fn validate_scalar_all_async(&self, value: T) -> Result<(), Violations> {
+    let mut violations = Violations::default();
+    self
+      .collect_violations_scalar_async(value, None, &mut violations)
+      .await;
+    if violations.is_empty() {
+      Ok(())
+    } else {
+      Err(violations)
+    }
+  }
+
+  /// Async counterpart of `collect_violations_scalar`.
+  fn collect_violations_scalar_async<'a>(
+    &'a self,
+    value: T,
+    inherited_locale: Option<&'a str>,
+    violations: &'a mut Violations,
+  ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>>
+  where
+    T: 'a,
+  {
+    collect_violations_async!(
+      self,
+      value,
+      inherited_locale,
+      violations,
+      collect = collect_violations_scalar_async,
+      leaf = validate_scalar_async_inner,
+      when = |condition| condition.evaluate(&value),
+      message_value = &value,
+    )
+  }
+}
+
+#[cfg(feature = "async")]
+impl crate::ValidateRefAllAsync<bool> for Rule<bool> {
+  async fn validate_ref_all_async(&self, value: &bool) -> Result<(), Violations> {
+    self.validate_scalar_all_async(*value).await
+  }
+}
+
+#[cfg(feature = "async")]
+impl crate::ValidateRefAllAsync<char> for Rule<char> {
+  async fn validate_ref_all_async(&self, value: &char) -> Result<(), Violations> {
+    self.validate_scalar_all_async(*value).await
   }
 }
 

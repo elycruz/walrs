@@ -8,12 +8,12 @@ use serde::{Deserialize, Serialize};
 use std::borrow::{Borrow, Cow};
 use walrs_filter::{FilterError, FilterOp, TryFilterOp};
 #[allow(deprecated)]
-use walrs_validation::{Rule, ValidateRef, Violation, Violations};
+use walrs_validation::{Rule, ValidateRef, ValidateRefAll, Violation, Violations};
 
 #[cfg(feature = "async")]
 use std::future::Future;
 #[cfg(feature = "async")]
-use walrs_validation::ValidateRefAsync;
+use walrs_validation::{ValidateRefAllAsync, ValidateRefAsync};
 
 mod sealed {
   pub trait Sealed {}
@@ -44,6 +44,10 @@ pub trait FieldValue: Clone + Borrow<<Self as FieldValue>::Ref> + sealed::Sealed
   #[doc(hidden)]
   fn validate_rule(rule: &Rule<Self::Ref>, value: &Self::Ref) -> Result<(), Violation>;
 
+  /// Validates against `rule`, collecting every violation.
+  #[doc(hidden)]
+  fn validate_rule_all(rule: &Rule<Self::Ref>, value: &Self::Ref) -> Result<(), Violations>;
+
   /// Async counterpart of [`validate_rule`](Self::validate_rule).
   #[cfg(feature = "async")]
   #[doc(hidden)]
@@ -51,6 +55,14 @@ pub trait FieldValue: Clone + Borrow<<Self as FieldValue>::Ref> + sealed::Sealed
     rule: &Rule<Self::Ref>,
     value: &Self::Ref,
   ) -> impl Future<Output = Result<(), Violation>> + Send;
+
+  /// Async counterpart of [`validate_rule_all`](Self::validate_rule_all).
+  #[cfg(feature = "async")]
+  #[doc(hidden)]
+  fn validate_rule_all_async(
+    rule: &Rule<Self::Ref>,
+    value: &Self::Ref,
+  ) -> impl Future<Output = Result<(), Violations>> + Send;
 }
 
 impl sealed::Sealed for String {}
@@ -77,12 +89,24 @@ impl FieldValue for String {
     rule.validate_ref(value)
   }
 
+  fn validate_rule_all(rule: &Rule<str>, value: &str) -> Result<(), Violations> {
+    rule.validate_ref_all(value)
+  }
+
   #[cfg(feature = "async")]
   fn validate_rule_async(
     rule: &Rule<str>,
     value: &str,
   ) -> impl Future<Output = Result<(), Violation>> + Send {
     rule.validate_ref_async(value)
+  }
+
+  #[cfg(feature = "async")]
+  fn validate_rule_all_async(
+    rule: &Rule<str>,
+    value: &str,
+  ) -> impl Future<Output = Result<(), Violations>> + Send {
+    rule.validate_ref_all_async(value)
   }
 }
 
@@ -110,12 +134,24 @@ macro_rules! impl_field_value_scalar {
           rule.validate_ref(value)
         }
 
+        fn validate_rule_all(rule: &Rule<Self>, value: &Self) -> Result<(), Violations> {
+          rule.validate_ref_all(value)
+        }
+
         #[cfg(feature = "async")]
         fn validate_rule_async(
           rule: &Rule<Self>,
           value: &Self,
         ) -> impl Future<Output = Result<(), Violation>> + Send {
           rule.validate_ref_async(value)
+        }
+
+        #[cfg(feature = "async")]
+        fn validate_rule_all_async(
+          rule: &Rule<Self>,
+          value: &Self,
+        ) -> impl Future<Output = Result<(), Violations>> + Send {
+          rule.validate_ref_all_async(value)
         }
       }
     )+
@@ -218,7 +254,8 @@ where
   #[builder(default = "None")]
   pub try_filter: Option<TryFilterOp<T>>,
 
-  /// When true, stops validation at the first error.
+  /// When true, validation stops at the first violation. When false (the
+  /// default), every violation of the rule is collected and returned.
   #[serde(default)]
   #[builder(default = "false")]
   pub break_on_failure: bool,
@@ -419,16 +456,15 @@ impl<T: FieldValue> Field<T> {
     }
   }
 
-  /// Validate the value against the rule, short-circuiting on the first violation.
+  /// Validate the value against the rule.
   ///
   /// Takes the borrowed form (`&str` for `Field<String>`, `&i64` for
   /// `Field<i64>`), avoiding any allocation at the call site.
   ///
-  /// Returns `Ok(())` if the rule passes, or `Err(Violations)` with the first failure.
+  /// Returns `Ok(())` if the rule passes, or `Err(Violations)` with every
+  /// violation — or only the first one when `break_on_failure` is set.
   /// If the field has a locale set, it is applied to the rule for internationalized
   /// error messages.
-  /// Whether the calling context stops processing further fields on failure is
-  /// controlled by the `break_on_failure` flag (used by `Fieldset`).
   ///
   /// # Example
   ///
@@ -450,16 +486,19 @@ impl<T: FieldValue> Field<T> {
       Some(rule) => {
         // Apply locale to rule if set, then validate via trait method
         // @todo `locale` should be set directly on `rule`.
-        let result = if let Some(locale) = &self.locale {
-          T::validate_rule(&rule.clone().with_locale(locale.as_ref()), value)
-        } else {
-          T::validate_rule(rule, value)
+        let localized;
+        let rule = match &self.locale {
+          Some(locale) => {
+            localized = rule.clone().with_locale(locale.as_ref());
+            &localized
+          }
+          None => rule,
         };
-        result.map_err(|v| {
-          let mut violations = Violations::empty();
-          violations.push(v);
-          violations
-        })
+        if self.break_on_failure {
+          T::validate_rule(rule, value).map_err(Violations::from)
+        } else {
+          T::validate_rule_all(rule, value)
+        }
       }
       None => Ok(()),
     }
@@ -502,16 +541,21 @@ impl<T: FieldValue> Field<T> {
   pub async fn validate_ref_async(&self, value: &T::Ref) -> Result<(), Violations> {
     match &self.rule {
       Some(rule) => {
-        let result = if let Some(locale) = &self.locale {
-          T::validate_rule_async(&rule.clone().with_locale(locale.as_ref()), value).await
-        } else {
-          T::validate_rule_async(rule, value).await
+        let localized;
+        let rule = match &self.locale {
+          Some(locale) => {
+            localized = rule.clone().with_locale(locale.as_ref());
+            &localized
+          }
+          None => rule,
         };
-        result.map_err(|v| {
-          let mut violations = Violations::empty();
-          violations.push(v);
-          violations
-        })
+        if self.break_on_failure {
+          T::validate_rule_async(rule, value)
+            .await
+            .map_err(Violations::from)
+        } else {
+          T::validate_rule_all_async(rule, value).await
+        }
       }
       None => Ok(()),
     }
@@ -635,24 +679,44 @@ mod tests {
 
   #[test]
   fn test_break_on_failure() {
-    // `break_on_failure` signals the Fieldset to stop processing further
-    // fields when this field fails; the `validate` method itself always
-    // short-circuits on the first encountered violation.
-    let field = FieldBuilder::<String>::default()
-      .rule(
-        Rule::Required
-          .and(Rule::MinLength(5))
-          .and(Rule::MaxLength(10)),
-      )
-      .break_on_failure(true)
+    let build = |break_on_failure: bool| {
+      FieldBuilder::<String>::default()
+        .rule(
+          Rule::Required
+            .and(Rule::MinLength(5))
+            .and(Rule::Email(Default::default())),
+        )
+        .break_on_failure(break_on_failure)
+        .build()
+        .unwrap()
+    };
+
+    // Default (false): every violation is collected.
+    let all = build(false).validate_ref("ab").unwrap_err();
+    assert_eq!(all.len(), 2);
+    assert_eq!(build(false).sanitize_ref("ab").unwrap_err().len(), 2);
+
+    // true: stops at the first violation.
+    let first = build(true).validate_ref("ab").unwrap_err();
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0], all[0]);
+
+    assert!(build(false).validate_ref("user@example.com").is_ok());
+    assert!(build(true).validate_ref("user@example.com").is_ok());
+  }
+
+  #[test]
+  fn test_break_on_failure_with_locale_and_scalar() {
+    let field = FieldBuilder::<i64>::default()
+      .locale("es")
+      .rules(vec![Rule::Min(10), Rule::Step(4)])
       .build()
       .unwrap();
+    assert_eq!(field.validate(3).unwrap_err().len(), 2);
 
-    // Empty string fails on the first encountered violation
-    let result = field.validate_ref("");
-    assert!(result.is_err());
-    let violations = result.unwrap_err();
-    assert_eq!(violations.len(), 1); // Always returns the first violation only
+    let mut strict = field.clone();
+    strict.break_on_failure = true;
+    assert_eq!(strict.validate(3).unwrap_err().len(), 1);
   }
 
   #[test]

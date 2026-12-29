@@ -98,7 +98,7 @@ fn main() {
     .rule(
       Rule::Required
         .and(Rule::MinLength(5))
-        .and(Rule::MaxLength(10)),
+        .and(Rule::Email(Default::default())),
     )
     .break_on_failure(false) // Collect all violations
     .build()
@@ -122,7 +122,7 @@ fn main() {
     .rule(
       Rule::Required
         .and(Rule::MinLength(5))
-        .and(Rule::MaxLength(10)),
+        .and(Rule::Email(Default::default())),
     )
     .break_on_failure(true) // Stop at first error
     .build()

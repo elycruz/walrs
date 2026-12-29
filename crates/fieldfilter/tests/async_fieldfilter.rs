@@ -112,3 +112,62 @@ async fn bool_field_async_validate_with_locale() {
     .unwrap();
   assert!(field.validate_async(false).await.is_ok());
 }
+
+// ---------------------------------------------------------------------------
+// break_on_failure (async)
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn break_on_failure_controls_async_violation_collection() {
+  let banned = || {
+    Rule::<str>::custom_async(Arc::new(|value: &str| {
+      Box::pin(async move {
+        if value == "bad" {
+          Err(Violation::new(ViolationType::CustomError, "banned"))
+        } else {
+          Ok(())
+        }
+      })
+    }))
+  };
+  let build = |break_on_failure: bool| {
+    FieldBuilder::<String>::default()
+      .locale("es")
+      .rule(Rule::MinLength(5).and(banned()))
+      .break_on_failure(break_on_failure)
+      .build()
+      .unwrap()
+  };
+
+  assert_eq!(
+    build(false)
+      .validate_ref_async("bad")
+      .await
+      .unwrap_err()
+      .len(),
+    2
+  );
+  assert_eq!(
+    build(true)
+      .validate_ref_async("bad")
+      .await
+      .unwrap_err()
+      .len(),
+    1
+  );
+  assert_eq!(
+    build(false)
+      .sanitize_async("bad".to_string())
+      .await
+      .unwrap_err()
+      .len(),
+    2
+  );
+  assert!(build(false).validate_ref_async("goodness").await.is_ok());
+
+  let number = FieldBuilder::<i64>::default()
+    .rules(vec![Rule::Min(10), Rule::Step(4)])
+    .build()
+    .unwrap();
+  assert_eq!(number.validate_async(3).await.unwrap_err().len(), 2);
+}

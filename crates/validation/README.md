@@ -46,9 +46,9 @@ walrs_validation = { version = "0.1", default-features = false }
 Top-level re-exports from `walrs_validation` (see `src/lib.rs`):
 
 - **Rule core**: `Rule<T>` (`Rule<str>` for strings), `RuleResult`, `Condition<T>`, `CompiledPattern`
-- **Traits**: `Validate<T>`, `ValidateRef<T>`, `ValidatorResult`, `ScalarValue`,
+- **Traits**: `Validate<T>`, `ValidateRef<T>`, `ValidateRefAll<T>`, `ValidatorResult`, `ScalarValue`,
   `SteppableValue`, `IsEmpty`, `WithLength`, `ToAttributesList`
-- **Async traits** (feature `async`): `ValidateAsync<T>`, `ValidateRefAsync<T>`
+- **Async traits** (feature `async`): `ValidateAsync<T>`, `ValidateRefAsync<T>`, `ValidateRefAllAsync<T>`
 - **Violations**: `Violation`, `Violations`, `ViolationType`, `ViolationMessage`,
   `FieldsetViolations`
 - **Messages**: `Message<T>`, `MessageContext<'a, T>`, `MessageParams`
@@ -172,6 +172,22 @@ pub trait Validate<T> {
 pub trait ValidateRef<T: ?Sized> {
     fn validate_ref(&self, value: &T) -> ValidatorResult;
 }
+
+// Fail-slow: collects every violation instead of stopping at the first
+pub trait ValidateRefAll<T: ?Sized> {
+    fn validate_ref_all(&self, value: &T) -> Result<(), Violations>;
+}
+```
+
+`Validate` / `ValidateRef` stop at the first failing rule. `ValidateRefAll`
+(and `ValidateRefAllAsync` under the `async` feature) walks the whole rule tree,
+and is implemented for `Rule<str>`, the numeric rules, `Rule<bool>` and `Rule<char>`:
+
+```rust
+use walrs_validation::{Rule, ValidateRefAll};
+
+let rule = Rule::<str>::MinLength(5).and(Rule::Email(Default::default()));
+assert_eq!(rule.validate_ref_all("a").unwrap_err().len(), 2);
 ```
 
 ### Async variants (`async` feature)
