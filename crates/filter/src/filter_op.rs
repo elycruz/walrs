@@ -623,7 +623,9 @@ macro_rules! impl_numeric_filter_op {
     };
 }
 
-impl_numeric_filter_op!(i32, i64, f32, f64, u32, u64, usize);
+impl_numeric_filter_op!(
+  i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize, f32, f64, bool, char
+);
 
 // ============================================================================
 // Filter trait implementation for FilterOp<String>
@@ -641,6 +643,20 @@ impl crate::Filter<String> for FilterOp<String> {
 #[allow(deprecated)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn test_apply_small_integer_bool_and_char() {
+    assert_eq!(FilterOp::<u8>::Clamp { min: 1, max: 9 }.apply(200), 9);
+    assert_eq!(FilterOp::<i128>::Clamp { min: -1, max: 1 }.apply(-5), -1);
+    assert!(FilterOp::<bool>::Custom(Arc::new(|b: bool| !b)).apply(false));
+    let upper = FilterOp::<char>::Custom(Arc::new(|c: char| c.to_ascii_uppercase()));
+    assert_eq!(
+      upper
+        .then(FilterOp::Clamp { min: 'A', max: 'F' })
+        .apply('z'),
+      'F'
+    );
+  }
 
   #[test]
   fn test_trim_string() {

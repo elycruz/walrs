@@ -16,8 +16,8 @@ Top-level re-exports from `walrs_filter` (see `src/lib.rs`):
 - **Composable enums**: [`FilterOp<T>`](#filterop-enum) (infallible) and [`TryFilterOp<T>`](#tryfilterop-enum-fallible-filters) (fallible)
 - **Errors**: [`FilterError`](#filtererror) — convertible to `Violation` / `Violations` when the `validation` feature is enabled
 
-`FilterOp<T>` implements `Filter<T>` for `T = String` and the supported numeric types
-(`i32`, `i64`, `u32`, `u64`, `usize`, `f32`, `f64`). `TryFilterOp<String>` implements `TryFilter<String>`.
+`FilterOp<T>` implements `Filter<T>` for `T = String` and the scalar types
+(every integer and float primitive, `bool` and `char`). `TryFilterOp<String>` implements `TryFilter<String>`.
 
 ## Available Filters
 
@@ -93,7 +93,7 @@ For `FilterOp<String>`:
   Returns `Cow::Borrowed` for no-ops (zero allocation) and `Cow::Owned` when the value is transformed.
 - **`apply(&self, value: String) -> String`** — convenience wrapper that delegates to `apply_ref`.
 
-For `FilterOp<T>` where `T: Copy` (numeric types), only `apply(value: T) -> T` is available.
+For `FilterOp<T>` where `T: Copy` (the scalar types), only `apply(value: T) -> T` is available.
 
 ### FilterOp vs concrete filter structs
 

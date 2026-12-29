@@ -337,7 +337,9 @@ macro_rules! impl_numeric_try_filter_op {
     };
 }
 
-impl_numeric_try_filter_op!(i32, i64, f32, f64, u32, u64, usize);
+impl_numeric_try_filter_op!(
+  i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize, f32, f64, bool, char
+);
 
 // ============================================================================
 // From<FilterOp<T>> for TryFilterOp<T> — lift infallible to fallible
