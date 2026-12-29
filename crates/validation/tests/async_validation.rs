@@ -235,3 +235,71 @@ async fn nested_async_else_in_all() {
   // "ok" → condition true → then_rule: len 2 < 100 → Err
   assert!(rule.validate_ref_async("ok").await.is_err());
 }
+
+// ============================================================================
+// #315: `&String` callers reach async custom functions without a copy
+// ============================================================================
+
+#[tokio::test]
+async fn validate_ref_async_string_passes_callers_string_through() {
+  use std::sync::atomic::{AtomicUsize, Ordering};
+
+  let custom_seen = Arc::new(AtomicUsize::new(0));
+  let msg_seen = Arc::new(AtomicUsize::new(0));
+  let (c, m) = (custom_seen.clone(), msg_seen.clone());
+
+  let rule = Rule::<String>::custom_async(Arc::new(move |value: &String| {
+    c.store(value as *const String as usize, Ordering::SeqCst);
+    Box::pin(async move {
+      if value == "ok" {
+        Ok(())
+      } else {
+        Err(Violation::new(ViolationType::CustomError, "nope"))
+      }
+    })
+  }))
+  .with_message_provider(
+    move |ctx| {
+      m.store(ctx.value as *const String as usize, Ordering::SeqCst);
+      format!("bad: {}", ctx.value)
+    },
+    None,
+  );
+
+  let ok = String::from("ok");
+  assert!(
+    ValidateRefAsync::<String>::validate_ref_async(&rule, &ok)
+      .await
+      .is_ok()
+  );
+  assert_eq!(
+    custom_seen.load(Ordering::SeqCst),
+    &ok as *const String as usize
+  );
+
+  let bad = String::from("bad");
+  let err = ValidateRefAsync::<String>::validate_ref_async(&rule, &bad)
+    .await
+    .unwrap_err();
+  assert_eq!(err.message(), "bad: bad");
+  assert_eq!(
+    msg_seen.load(Ordering::SeqCst),
+    &bad as *const String as usize
+  );
+
+  // Option<String> entry points borrow the inner String too.
+  let opt = Some(String::from("ok"));
+  assert!(rule.validate_ref_async(&opt).await.is_ok());
+  assert_eq!(
+    custom_seen.load(Ordering::SeqCst),
+    opt.as_ref().unwrap() as *const String as usize
+  );
+  assert!(rule.validate_async(Some(String::from("ok"))).await.is_ok());
+
+  // `&str` callers still work (one copy for the custom function).
+  assert!(rule.validate_ref_async("ok").await.is_ok());
+  assert_eq!(
+    rule.validate_ref_async("x").await.unwrap_err().message(),
+    "bad: x"
+  );
+}

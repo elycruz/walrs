@@ -164,9 +164,6 @@ trait FieldOps: Clone + Sized {
   /// Clone/convert from reference to owned.
   fn ref_to_owned(value: &Self::ValueRef) -> Self;
 
-  /// Borrow self as the validation reference type.
-  fn as_value_ref(&self) -> &Self::ValueRef;
-
   /// Apply a single fallible filter to an owned value.
   fn try_apply_filter(
     filter: &TryFilterOp<Self>,
@@ -201,10 +198,6 @@ impl FieldOps for String {
 
   fn ref_to_owned(value: &str) -> String {
     value.to_string()
-  }
-
-  fn as_value_ref(&self) -> &str {
-    self.as_str()
   }
 
   fn try_apply_filter(
@@ -268,9 +261,9 @@ fn try_filter_impl<T: FieldOps>(field: &Field<T>, value: T) -> Result<T, Violati
   }
 }
 
-fn validate_ref_impl<T: FieldOps>(field: &Field<T>, value: &T::ValueRef) -> Result<(), Violations>
+fn validate_ref_impl<T: FieldOps, V: ?Sized>(field: &Field<T>, value: &V) -> Result<(), Violations>
 where
-  Rule<T>: ValidateRef<T::ValueRef>,
+  Rule<T>: ValidateRef<V>,
 {
   match &field.rule {
     Some(rule) => {
@@ -296,22 +289,21 @@ where
 
 fn sanitize_impl<T: FieldOps>(field: &Field<T>, value: T) -> Result<T, Violations>
 where
-  Rule<T>: ValidateRef<T::ValueRef>,
+  Rule<T>: ValidateRef<T>,
 {
   let filtered = filter_impl(field, value);
   let filtered = try_filter_impl(field, filtered)?;
-  validate_ref_impl(field, filtered.as_value_ref())?;
+  validate_ref_impl(field, &filtered)?;
   Ok(filtered)
 }
 
 #[cfg(feature = "async")]
-async fn validate_ref_async_impl<T: FieldOps>(
+async fn validate_ref_async_impl<T: FieldOps, V: ?Sized + Sync>(
   field: &Field<T>,
-  value: &T::ValueRef,
+  value: &V,
 ) -> Result<(), Violations>
 where
-  T::ValueRef: Sync,
-  Rule<T>: ValidateRefAsync<T::ValueRef>,
+  Rule<T>: ValidateRefAsync<V>,
 {
   match &field.rule {
     Some(rule) => {
@@ -335,14 +327,16 @@ where
 }
 
 #[cfg(feature = "async")]
-async fn sanitize_async_impl<T: FieldOps>(field: &Field<T>, value: T) -> Result<T, Violations>
+async fn sanitize_async_impl<T: FieldOps + Sync>(
+  field: &Field<T>,
+  value: T,
+) -> Result<T, Violations>
 where
-  T::ValueRef: Sync,
-  Rule<T>: ValidateRefAsync<T::ValueRef>,
+  Rule<T>: ValidateRefAsync<T>,
 {
   let filtered = filter_impl(field, value);
   let filtered = try_filter_impl(field, filtered)?;
-  validate_ref_async_impl(field, filtered.as_value_ref()).await?;
+  validate_ref_async_impl(field, &filtered).await?;
   Ok(filtered)
 }
 
@@ -393,9 +387,9 @@ impl Field<String> {
     validate_ref_impl(self, value)
   }
 
-  /// Validate a `&String` value. Delegates to [`validate_ref`](Self::validate_ref).
+  /// Validate an owned `String`. Custom rule functions receive it without a copy.
   pub fn validate(&self, value: String) -> Result<(), Violations> {
-    self.validate_ref(value.as_str())
+    validate_ref_impl(self, &value)
   }
 
   /// Filter the value and then validate it.
@@ -413,7 +407,7 @@ impl Field<String> {
   pub fn sanitize_ref(&self, value: &str) -> Result<String, Violations> {
     let filtered = self.filter_ref(value);
     let filtered = self.try_filter(filtered)?;
-    self.validate_ref(&filtered)?;
+    validate_ref_impl(self, &filtered)?;
     Ok(filtered)
   }
 }
@@ -434,7 +428,7 @@ impl Field<String> {
 
   /// Validate a `String` value asynchronously.
   pub async fn validate_async(&self, value: String) -> Result<(), Violations> {
-    self.validate_ref_async(value.as_str()).await
+    validate_ref_async_impl(self, &value).await
   }
 
   /// Filter the value synchronously (infallible + fallible), then validate asynchronously.
@@ -448,7 +442,7 @@ impl Field<String> {
   pub async fn sanitize_ref_async(&self, value: &str) -> Result<String, Violations> {
     let filtered = self.filter_ref(value);
     let filtered = self.try_filter(filtered)?;
-    self.validate_ref_async(&filtered).await?;
+    validate_ref_async_impl(self, &filtered).await?;
     Ok(filtered)
   }
 }

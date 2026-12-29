@@ -40,6 +40,7 @@ use std::pin::Pin;
 use crate::options::{
   DateOptions, DateRangeOptions, EmailOptions, HostnameOptions, IpOptions, UriOptions, UrlOptions,
 };
+use crate::rule_impls::string::StrArg;
 use crate::traits::IsEmpty;
 use crate::{Message, MessageContext, Violation};
 
@@ -234,6 +235,13 @@ impl<T: PartialEq + PartialOrd> Condition<T> {
 impl Condition<String> {
   /// Evaluates the condition against a string value, with regex support for `Matches`.
   pub fn evaluate_str(&self, value: &str) -> bool {
+    self.evaluate_str_arg(StrArg::Str(value))
+  }
+
+  /// Like [`evaluate_str`](Self::evaluate_str), but lets a `Custom` condition
+  /// borrow the caller's `String` instead of copying the value.
+  pub(crate) fn evaluate_str_arg(&self, arg: StrArg<'_>) -> bool {
+    let value = arg.as_str();
     match self {
       Condition::IsEmpty => value.trim().is_empty(),
       Condition::IsNotEmpty => !value.trim().is_empty(),
@@ -241,7 +249,7 @@ impl Condition<String> {
       Condition::GreaterThan(threshold) => value > threshold.as_str(),
       Condition::LessThan(threshold) => value < threshold.as_str(),
       Condition::Matches(cp) => cp.0.is_match(value),
-      Condition::Custom(f) => f(&value.to_string()),
+      Condition::Custom(f) => f(&arg.to_string_ref()),
     }
   }
 }

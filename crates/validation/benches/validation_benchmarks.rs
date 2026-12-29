@@ -106,6 +106,38 @@ fn bench_composite_any(c: &mut Criterion) {
   });
 }
 
+// ============================================================================
+// `&str` vs `&String` entry points (#315)
+// ============================================================================
+
+fn bench_string_custom_str_vs_string(c: &mut Criterion) {
+  use std::sync::Arc;
+  let rule = Rule::<String>::custom(Arc::new(|v: &String| {
+    std::hint::black_box(v.len());
+    Ok(())
+  }));
+  let owned = String::from("hello_world");
+
+  c.bench_function("custom rule via &str (copies)", |b| {
+    b.iter(|| rule.validate_ref("hello_world"))
+  });
+  c.bench_function("custom rule via &String (no copy)", |b| {
+    b.iter(|| rule.validate_ref(&owned))
+  });
+}
+
+fn bench_string_with_message_valid(c: &mut Criterion) {
+  let rule = Rule::<String>::MinLength(3).with_message("Too short.");
+  let owned = "x".repeat(4096);
+
+  c.bench_function("with_message valid, 4KB via &str", |b| {
+    b.iter(|| rule.validate_ref(owned.as_str()))
+  });
+  c.bench_function("with_message valid, 4KB via &String", |b| {
+    b.iter(|| rule.validate_ref(&owned))
+  });
+}
+
 criterion_group!(
   string_benches,
   bench_string_email,
@@ -114,6 +146,8 @@ criterion_group!(
   bench_string_url,
   bench_string_ip,
   bench_string_hostname,
+  bench_string_custom_str_vs_string,
+  bench_string_with_message_valid,
 );
 
 criterion_group!(
