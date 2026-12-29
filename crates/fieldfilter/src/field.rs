@@ -132,6 +132,7 @@ where
   pub try_filter: Option<TryFilterOp<T>>,
 
   /// When true, stops validation at the first error.
+  #[serde(default)]
   #[builder(default = "false")]
   pub break_on_failure: bool,
 }
@@ -686,6 +687,19 @@ mod tests {
     assert!(result.is_err());
     let violations = result.unwrap_err();
     assert_eq!(violations.len(), 1); // Always returns the first violation only
+  }
+
+  #[test]
+  fn test_field_deserializes_without_break_on_failure() {
+    let empty: Field<String> = serde_json::from_str("{}").unwrap();
+    assert_eq!(empty, Field::default());
+
+    let rule_only: Field<String> = serde_json::from_str(r#"{"rule":{"type":"required"}}"#).unwrap();
+    assert_eq!(rule_only.rule, Some(Rule::Required));
+    assert!(!rule_only.break_on_failure);
+
+    let explicit: Field<String> = serde_json::from_str(r#"{"break_on_failure":true}"#).unwrap();
+    assert!(explicit.break_on_failure);
   }
 
   #[test]
