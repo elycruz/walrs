@@ -596,7 +596,7 @@ macro_rules! impl_numeric_filter_op {
     ($($t:ty),*) => {
         $(
             impl FilterOp<$t> {
-                /// Apply the filter operation to a numeric value.
+                /// Apply the filter operation to a scalar value.
                 pub fn apply(&self, value: $t) -> $t {
                     match self {
                         FilterOp::Clamp { min, max } => {

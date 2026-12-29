@@ -308,7 +308,7 @@ macro_rules! impl_numeric_try_filter_op {
     ($($t:ty),*) => {
         $(
             impl TryFilterOp<$t> {
-                /// Apply the fallible filter to a numeric value.
+                /// Apply the fallible filter to a scalar value.
                 pub fn try_apply(&self, value: $t) -> Result<$t, FilterError> {
                     match self {
                         TryFilterOp::Infallible(op) => Ok(op.apply(value)),
@@ -318,14 +318,14 @@ macro_rules! impl_numeric_try_filter_op {
                         }
                         // String-oriented conversions (`ToBool`, `ToInt`, `ToFloat`,
                         // `UrlDecode`) are only meaningful for `TryFilterOp<String>`.
-                        // Constructing one with a numeric `T` is a misconfiguration.
+                        // Constructing one with a scalar `T` is a misconfiguration.
                         // These enums are deserializable, so it is reported as a
                         // `FilterError` rather than a panic.
                         TryFilterOp::ToBool
                         | TryFilterOp::ToInt
                         | TryFilterOp::ToFloat
                         | TryFilterOp::UrlDecode => Err(FilterError::new(concat!(
-                            "string-oriented TryFilterOp variant applied to numeric TryFilterOp<",
+                            "string-oriented TryFilterOp variant applied to TryFilterOp<",
                             stringify!($t),
                             ">; these variants are only valid for TryFilterOp<String>"
                         ))),
@@ -836,10 +836,19 @@ mod tests {
   fn test_numeric_string_only_variants_error() {
     // String-only variants on a numeric `TryFilterOp<T>` are a misconfiguration
     // (reachable via deserialized config) and must error, not panic.
-    let expected = "string-oriented TryFilterOp variant applied to numeric";
+    let expected = "string-oriented TryFilterOp variant applied to TryFilterOp<i32>";
     let err = TryFilterOp::<i32>::ToInt.try_apply(42).unwrap_err();
     assert!(err.to_string().contains(expected), "{err}");
-    assert!(err.to_string().contains("TryFilterOp<i32>"), "{err}");
+    let err = TryFilterOp::<bool>::ToBool.try_apply(true).unwrap_err();
+    assert!(
+      err.to_string().contains("applied to TryFilterOp<bool>"),
+      "{err}"
+    );
+    let err = TryFilterOp::<char>::UrlDecode.try_apply('a').unwrap_err();
+    assert!(
+      err.to_string().contains("applied to TryFilterOp<char>"),
+      "{err}"
+    );
     assert!(TryFilterOp::<f64>::ToBool.try_apply(1.0).is_err());
     assert!(TryFilterOp::<i64>::ToFloat.try_apply(1).is_err());
     assert!(TryFilterOp::<u32>::UrlDecode.try_apply(1).is_err());
