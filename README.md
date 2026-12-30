@@ -85,6 +85,7 @@ You can also depend on individual sub-crates directly (e.g., `walrs_fieldfilter 
 | `walrs_rbac` | Role-Based Access Control |
 | `walrs_rbac_wasm` | WebAssembly bindings for `walrs_rbac` (sibling crate, opt-in) |
 | `walrs_validation` | Composable validation rules |
+| `walrs_validation_poc` | Unpublished proof of concept for a redesigned rule engine (not re-exported) |
 
 ### The typed path (`Fieldset`)
 

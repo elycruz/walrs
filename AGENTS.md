@@ -9,6 +9,7 @@ Instructions for AI coding agents working in this repository.
 | Path                     | Crate                   | Notes                                              |
 |--------------------------|-------------------------|----------------------------------------------------|
 | `crates/validation`      | `walrs_validation`      | crates.io-bound; has fuzz targets                  |
+| `crates/validation_poc`  | `walrs_validation_poc`  | unpublished proof of concept (issue #376)          |
 | `crates/filter`          | `walrs_filter`          | crates.io-bound; has fuzz targets                  |
 | `crates/fieldfilter`     | `walrs_fieldfilter`     | crates.io-bound; has fuzz targets                  |
 | `crates/fieldset_derive` | `walrs_fieldset_derive` | crates.io-bound; proc-macro for `walrs_fieldfilter` |
