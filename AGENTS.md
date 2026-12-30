@@ -141,5 +141,5 @@ Ignore the following unless instructed otherwise:
 ## Related Resources
 
 - `.github/skills/` — agent skills for this repo (`issue-worktree-fleet`, `review-target`).
-- `md/plans/`, `md/discussions/`, `md/comparisons/` — design notes and plans.
+- `md/plans/`, `md/discussions/`, `md/comparisons/`, `md/analyses/` — design notes, plans and crate reviews.
 - `crates/fieldfilter/DESIGN.md`, `crates/navigation/DESIGN.md` — per-crate design docs.
