@@ -421,3 +421,242 @@ to a nonexistent `NumberValue`.
   `allow_literal`); `"[::1"` and `"é]"` rejected. No panic on malformed
   brackets.
 - Hostname: `exa_mple.com` rejected; `EXAMPLE.COM.` accepted.
+
+---
+
+# Addendum — design alternatives for Rule / Filter / Field / Fieldset
+
+Recorded after the review, in answer to two questions: how would these parts
+be built from scratch, and what changes if the cost of a rewrite is ignored.
+
+**Basis.** `walrs_validation` was read in full. `walrs_filter`,
+`walrs_fieldfilter` and `walrs_fieldset_derive` were only skimmed (public
+types, traits and method lists), so points D7 and D8 are the least grounded.
+Nothing here was prototyped or compiled.
+
+## D — Design points
+
+The central idea is kept: rules and filters as data, composed with
+`All` / `Any` / `Not` / `When`, with a derive on top. The layering changes.
+
+### D1. Separate the combinator tree from the leaf constraints
+
+Today `Rule<T>` is one enum where every variant exists for every `T`. Make the
+tree generic over a leaf type, with one leaf enum per value kind and one trait
+a value kind implements:
+
+```rust
+enum Rule<L> {
+  Leaf(L),
+  All(Vec<Rule<L>>),
+  Any(Vec<Rule<L>>),
+  Not(Box<Rule<L>>),
+  When { condition: Condition<L>, then_rule: Box<Rule<L>>, else_rule: Option<Box<Rule<L>>> },
+  WithMessage { rule: Box<Rule<L>>, message: MessageKey },
+}
+
+enum StrCheck { MinLength(usize), MaxLength(usize), Pattern(CompiledPattern), Email(EmailOptions), /* .. */ }
+enum NumCheck<N> { Min(N), Max(N), Range { min: N, max: N }, Step(N) }
+enum LenCheck { Min(usize), Max(usize), Exact(usize) }
+
+trait Check<T: ?Sized> {
+  fn check(&self, value: &T) -> Result<(), Violation>;
+}
+```
+
+The walk is written once; `Rule::<i32>::Email` no longer compiles; a user type
+only needs a `Check` impl.
+
+### D2. A plain-data spec that compiles into a validator
+
+The serializable form holds only data and derives `Serialize` / `Deserialize`
+/ `Eq` with no skipped variants. A `compile()` step produces the runtime form:
+regex compiled, date bounds parsed, named custom checks resolved from a
+registry, "contains async" computed.
+
+```rust
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(tag = "type", content = "config", rename_all = "snake_case")]
+enum StrCheckSpec {
+  MinLength(usize),
+  Pattern(String),      // not yet compiled
+  DateRange { min: Option<String>, max: Option<String>, format: DateFormat },
+  Named(String),        // custom check, looked up in a registry
+}
+
+impl Rule<StrCheckSpec> {
+  fn compile(&self, registry: &Registry) -> Result<Rule<StrCheck>, ConfigError>;
+}
+```
+
+Config mistakes (bad regex, inverted range, unparseable bound, unknown name)
+surface once, as a config error, not as a user-facing violation per call.
+
+### D3. Presence belongs to the field, not the rule
+
+`Required` is a no-op on scalars and needs the `requires_value` tree
+inspection for `Option`. Make required / optional a property of the field and
+run rules only on present values.
+
+### D4. One validation trait with a context argument
+
+Replace `Validate` / `ValidateRef` / `ValidateRefAll`, their async forms and
+`LocalizedRule` with one method. Locale and stop-on-first travel in a context;
+the result is always a collection.
+
+```rust
+struct Context<'a> { locale: Option<&'a str>, stop_on_first: bool }
+
+trait Validate<T: ?Sized> {
+  fn validate(&self, value: &T, cx: &Context<'_>) -> Result<(), Violations>;
+}
+
+impl<T: ?Sized, L: Check<T>> Validate<T> for Rule<L> { /* written once */ }
+```
+
+### D5. Async checks are a separate type
+
+Async checks live at the field or fieldset level and run after sync rules
+pass. No sync method accepts one, so it cannot be skipped by calling the wrong
+method.
+
+```rust
+trait AsyncCheck<T: ?Sized + Sync>: Send + Sync {
+  fn check<'a>(&'a self, value: &'a T) -> BoxFuture<'a, Result<(), Violation>>;
+}
+```
+
+### D6. Violations carry data; messages render late
+
+```rust
+#[non_exhaustive]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+enum ViolationCode { ValueMissing, TooShort, TooLong, RangeUnderflow, /* .. */ }
+
+#[derive(Clone, PartialEq, Serialize)]
+struct Violation {
+  code: ViolationCode,
+  params: Params,           // e.g. { min: 3, actual: 1 }
+  message: Option<String>,  // only set by an explicit `with_message`
+}
+
+trait Messages {
+  fn render(&self, v: &Violation, locale: Option<&str>) -> String;
+}
+
+enum PathSegment { Field(&'static str), Index(usize) }
+struct FieldViolation { path: Vec<PathSegment>, violation: Violation } // empty path = form-level
+```
+
+Built-in messages become localizable through the catalogue, and clients can
+render from the serialized code and params.
+
+### D7. Filters: same leaf split; fallible filters may change type
+
+`FilterOp<T>` has the same "string variants on every `T`" shape as `Rule`.
+Fallible filters become parsing (`String` to `i64`), which `TryFilter::Output`
+already allows but `TryFilterOp<T>` does not use.
+
+```rust
+enum StrFilter { Trim, Lowercase, Slug { max_length: Option<usize> }, /* .. */ }
+enum NumFilter<N> { Clamp { min: N, max: N } }
+
+trait Parse<In> {
+  type Out;
+  fn parse(&self, value: In) -> Result<Self::Out, Violation>;
+}
+```
+
+### D8. `Field` and the derive share one engine
+
+`Field` is the spec from D2 plus name, presence and filters. The derive
+generates static compiled fields once, and the result is marked as validated.
+
+```rust
+struct Field<F, L> { name: &'static str, presence: Presence, filters: Vec<F>, rule: Option<Rule<L>> }
+
+struct Validated<T>(T);
+
+trait Fieldset: Sized {
+  fn sanitize(self, cx: &Context<'_>) -> Result<Validated<Self>, Vec<FieldViolation>>;
+}
+
+fn create_user(form: Validated<SignupForm>) { /* handler requires validated input */ }
+```
+
+## How this differs from the current plan
+
+| Area | Current code / open issues | Difference |
+|------|----------------------------|------------|
+| Traversal duplication | #365 adds a leaf trait under the existing enum | Same direction; the type-level split (D1) also removes the inapplicable-rule question in #363 |
+| Serialization | #353 and #372 patch tagging and skipped variants | D2 removes the "some trees fail at runtime" class |
+| Sync vs async | #355 picks between an error and documentation | D5: separate type, nothing to pick |
+| Messages and locale | #354 fills `MessageParams`; #346 threads locale to providers only | D6 localizes built-in messages too, which #346 lists as out of scope |
+| Trait surface | #367 fills the impl table | D4 makes the table one row |
+| Violations | #369, #370, #340–#342 | Compatible; add params and structured paths before `Serialize` fixes the shape |
+| Userland types | #344 is a spike on unsealing `FieldValue` | Falls out of the `Check` trait (D1) |
+| Rule construction cost | Not tracked; #346's notes say the derive builds each rule inside every `validate()` call | D8: compile once into statics. The per-call cost was not verified in this review |
+
+## Recommendation A — incremental (rewrite cost matters)
+
+Do not rewrite. The open issues already move toward D1 and D6. Decide the
+parts that are breaking and only cheap before 0.1.0:
+
+- violation shape: code plus params, late rendering (D6);
+- trait signature: the context-taking form (D4);
+- presence: moving `Required` off the rule (D3);
+- whether async stays a `Rule` variant (D5).
+
+The compile step (D2) and `Validated<T>` (D8) can be added later without
+breaking anyone. The type-level leaf split (D1) is the largest change and the
+one to weigh hardest against simply landing #365.
+
+## Recommendation B — full redesign (rewrite cost ignored)
+
+Do all of D1–D8 as one coordinated breaking change before anything is
+published.
+
+**Order**
+
+1. Violations (D6). Everything else returns them.
+2. Leaf-typed rule tree with one walker (D1). With cost removed this is
+   clearly better than #365 on the existing enum.
+3. Spec and compile step (D2).
+4. Context-taking trait, presence on the field, async as a separate type
+   (D4, D3, D5).
+5. Filters on the same pattern (D7).
+6. `Field` and the derive on the shared engine, with the validated marker (D8).
+
+**Effect on the open issues**
+
+- Dissolved by the design: #353, #355, #356, #360, #363, #365, #366, #367,
+  #370, and most of #369 and #372.
+- Still needed as written (leaf-logic bugs a rewrite would carry over): #352,
+  #358, #359, #361, #362, #364.
+- Become simpler: #354, #346, #344.
+
+**Kept from today**
+
+- Rules and filters as data, with `All` / `Any` / `Not` / `When`.
+- Existing leaf logic for email, hostname, IP and dates, with its tests and
+  fuzz targets, ported rather than rewritten.
+- `IndexMap` ordering and the derive's attribute syntax.
+
+**Risks that are not about cost**
+
+- Type-parameter noise: users see a rule over string checks instead of a rule
+  over `str`. Aliases and the derive hide most of it; hand-written code gets
+  wordier.
+- Mixed-kind rules: a collection of strings wanting a length on the collection
+  and a pattern on each item needs an explicit "each item" combinator. That is
+  new design, not a port.
+- A registry for named custom checks adds a lookup that can fail at compile
+  and a second place to define behaviour.
+- D7 and D8 rest on a skim of three crates; read them fully before committing.
+
+**De-risking**
+
+Spike steps 1 and 2 on a branch and port only the string rules. If the
+user-facing code for a typical form reads as well as today, continue. If the
+type noise is bad, fall back to #365 on the existing enum and keep D6, D2 and
+D4, which do not depend on the leaf split.
