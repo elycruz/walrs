@@ -31,7 +31,7 @@ pub mod rule;
 pub mod string;
 pub mod violation;
 
-pub use field::{AsyncCheck, BoxFuture, Field, Fieldset, Presence, Validated};
+pub use field::{AsyncValidate, BoxFuture, Field, Fieldset, Presence, Validated};
 pub use filter::{FromStrParse, Parse, StrFilter};
 pub use html::{Attribute, HtmlConstraints};
 pub use number::{NumCheck, Number};

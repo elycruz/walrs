@@ -516,8 +516,8 @@ fn presence_is_decided_by_the_field() {
 
 struct NameIsFree;
 
-impl AsyncCheck<str> for NameIsFree {
-  fn check<'a>(&'a self, value: &'a str) -> BoxFuture<'a, Result<(), Violation>> {
+impl AsyncValidate<str> for NameIsFree {
+  fn validate_async<'a>(&'a self, value: &'a str) -> BoxFuture<'a, Result<(), Violation>> {
     Box::pin(async move {
       if value == "taken" {
         Err(
@@ -533,12 +533,12 @@ impl AsyncCheck<str> for NameIsFree {
 
 /// C6: a sync call cannot pretend the async check ran.
 #[tokio::test(flavor = "current_thread")]
-async fn async_checks_run_after_sync_rules() {
+async fn async_validators_run_after_sync_rules() {
   let field = Field::<str, StrCheck>::new("username")
     .rule(StrCheck::MinLength(3))
-    .async_check(NameIsFree);
+    .async_validator(NameIsFree);
 
-  assert!(field.has_async_checks());
+  assert!(field.has_async_validators());
   assert!(field.validate_async("alice").await.is_ok());
   assert_eq!(
     field.validate_async("taken").await.unwrap_err().to_string(),

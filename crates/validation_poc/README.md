@@ -17,7 +17,7 @@ committing to a rewrite.
 | D2 the rule is its own wire format | `src/string.rs`, `src/number.rs` | `StrCheck` and `NumCheck<N>` serialize and deserialize directly; a bad regex is a parse error; `bind()` attaches named checks and rejects unknown names, non-finite numbers, inverted ranges and non-positive steps |
 | D3 presence on the field | `src/field.rs` | `Presence::{Required, Optional}`; rules only see present values |
 | D4 one validation trait | `src/rule.rs` | `Validate::validate(&value) -> Result<(), Violation>`; implemented by leaves and by `Rule`, so a bare leaf validates without wrapping; a rule stops at its first failure, a fieldset reports one violation per failing value |
-| D5 async as a separate type | `src/field.rs` | `AsyncCheck`, run by `Field::validate_async` after the sync rule passes |
+| D5 async as a separate type | `src/field.rs` | `AsyncValidate`, run by `Field::validate_async` after the sync rule passes |
 | D6 data-carrying violations | `src/violation.rs` | `ViolationCode` + params, `Messages` catalogue, message keys, `rendered()`, `Path` / `FieldViolations` |
 | D7 filters and parsing | `src/filter.rs` | `StrFilter` (borrows when unchanged), `Parse` with a different output type |
 | Browser constraints | `src/html.rs`, `src/field.rs` | `html_attributes()` for pages without JavaScript; `Field` serializes to `{name, required, rule}` for pages with it |

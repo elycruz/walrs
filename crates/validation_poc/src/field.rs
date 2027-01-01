@@ -17,15 +17,15 @@ pub enum Presence {
   Optional,
 }
 
-/// A boxed future, as returned by [`AsyncCheck`].
+/// A boxed future, as returned by [`AsyncValidate`].
 pub type BoxFuture<'a, O> = Pin<Box<dyn Future<Output = O> + Send + 'a>>;
 
 /// A check that needs to await (a uniqueness lookup, a remote call).
 ///
 /// It is a separate type from [`Rule`]: no sync method accepts one, so an
 /// async check cannot be skipped by calling the wrong method.
-pub trait AsyncCheck<T: ?Sized>: Send + Sync {
-  fn check<'a>(&'a self, value: &'a T) -> BoxFuture<'a, Result<(), Violation>>;
+pub trait AsyncValidate<T: ?Sized>: Send + Sync {
+  fn validate_async<'a>(&'a self, value: &'a T) -> BoxFuture<'a, Result<(), Violation>>;
 }
 
 /// One named input: presence, a sync rule, and async checks.
@@ -33,7 +33,7 @@ pub struct Field<T: ?Sized, L> {
   pub name: &'static str,
   pub presence: Presence,
   pub rule: Option<Rule<L>>,
-  async_checks: Vec<Arc<dyn AsyncCheck<T>>>,
+  async_validators: Vec<Arc<dyn AsyncValidate<T>>>,
 }
 
 impl<T: ?Sized, L: Validate<T>> Field<T, L> {
@@ -43,7 +43,7 @@ impl<T: ?Sized, L: Validate<T>> Field<T, L> {
       name,
       presence: Presence::Required,
       rule: None,
-      async_checks: Vec::new(),
+      async_validators: Vec::new(),
     }
   }
 
@@ -57,14 +57,14 @@ impl<T: ?Sized, L: Validate<T>> Field<T, L> {
     self
   }
 
-  pub fn async_check(mut self, check: impl AsyncCheck<T> + 'static) -> Self {
-    self.async_checks.push(Arc::new(check));
+  pub fn async_validator(mut self, validator: impl AsyncValidate<T> + 'static) -> Self {
+    self.async_validators.push(Arc::new(validator));
     self
   }
 
   /// `true` if this field has checks that only `validate_async` runs.
-  pub fn has_async_checks(&self) -> bool {
-    !self.async_checks.is_empty()
+  pub fn has_async_validators(&self) -> bool {
+    !self.async_validators.is_empty()
   }
 
   /// Validates a present value with the sync rule.
@@ -92,8 +92,8 @@ impl<T: ?Sized, L: Validate<T>> Field<T, L> {
     L: Sync,
   {
     self.validate(value)?;
-    for check in &self.async_checks {
-      check.check(value).await?;
+    for validator in &self.async_validators {
+      validator.validate_async(value).await?;
     }
     Ok(())
   }
