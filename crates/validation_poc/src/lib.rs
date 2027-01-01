@@ -9,18 +9,18 @@
 //! silent pass:
 //!
 //! ```compile_fail
-//! use walrs_validation_poc::{Context, NumCheck, Rule, Validate};
+//! use walrs_validation_poc::{NumCheck, Rule, Validate};
 //!
 //! let rule = Rule::from(NumCheck::Min(0));
-//! rule.validate("not a number", &Context::new());
+//! rule.validate("not a number");
 //! ```
 //!
 //! ```
-//! use walrs_validation_poc::{Context, Rule, StrCheck, Validate};
+//! use walrs_validation_poc::{Rule, StrCheck, Validate};
 //!
 //! let rule = Rule::from(StrCheck::MinLength(3)).and(StrCheck::MaxLength(20));
-//! assert!(rule.validate("hello", &Context::new()).is_ok());
-//! assert!(rule.validate("hi", &Context::new()).is_err());
+//! assert!(rule.validate("hello").is_ok());
+//! assert!(rule.validate("hi").is_err());
 //! ```
 
 pub mod field;
@@ -35,11 +35,11 @@ pub use field::{AsyncCheck, BoxFuture, Field, Fieldset, Presence, Validated};
 pub use filter::{FromStrParse, Parse, StrFilter};
 pub use html::{Attribute, HtmlConstraints};
 pub use number::{NumCheck, Number};
-pub use rule::{Check, Context, Rule, Validate};
+pub use rule::{Check, Rule, Validate};
 pub use string::{
   ConfigError, EmailOptions, FnCheck, HostnameOptions, Named, Pattern, StrCheck, StrRegistry,
 };
 pub use violation::{
   English, FieldViolation, FieldViolations, MessageOverride, Messages, Param, Path, PathSegment,
-  Rendered, Violation, ViolationCode, Violations,
+  Rendered, Violation, ViolationCode,
 };

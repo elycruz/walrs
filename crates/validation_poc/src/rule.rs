@@ -1,41 +1,20 @@
 //! The combinator tree, generic over a leaf type (D1), and the single
-//! context-taking validation trait (D4).
+//! validation trait (D4).
 
-use crate::violation::{MessageOverride, Violation, ViolationCode, Violations};
+use crate::violation::{MessageOverride, Violation, ViolationCode};
 use serde::{Deserialize, Serialize};
-
-/// Per-call settings for a validation run. Locale is not one of them:
-/// messages are rendered after validation, by a `Messages` catalogue.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Context {
-  /// Stop at the first violation instead of collecting all of them.
-  pub stop_on_first: bool,
-}
-
-impl Context {
-  /// Collects every violation.
-  pub fn new() -> Self {
-    Self::default()
-  }
-
-  pub fn fail_fast() -> Self {
-    Self {
-      stop_on_first: true,
-    }
-  }
-}
 
 /// A single constraint on a value of type `T`.
 ///
 /// This is the only trait a value kind, or a user type, implements. The
 /// composition logic lives in [`Rule`] and is written once.
 pub trait Check<T: ?Sized> {
-  fn check(&self, value: &T, cx: &Context) -> Result<(), Violation>;
+  fn check(&self, value: &T) -> Result<(), Violation>;
 }
 
-/// Validates a value, collecting violations according to the context.
+/// Validates a value, stopping at the first violation.
 pub trait Validate<T: ?Sized> {
-  fn validate(&self, value: &T, cx: &Context) -> Result<(), Violations>;
+  fn validate(&self, value: &T) -> Result<(), Violation>;
 }
 
 /// A tree of checks.
@@ -46,9 +25,10 @@ pub trait Validate<T: ?Sized> {
 #[serde(tag = "type", content = "config", rename_all = "snake_case")]
 #[serde(bound(serialize = "L: Serialize", deserialize = "L: Deserialize<'de>"))]
 pub enum Rule<L> {
-  /// Every rule must pass.
+  /// Every rule must pass; the first failure is reported.
   All(Vec<Rule<L>>),
-  /// At least one rule must pass. An empty list fails.
+  /// At least one rule must pass; otherwise the first alternative's
+  /// failure is reported. An empty list fails.
   Any(Vec<Rule<L>>),
   /// The inner rule must fail.
   Not(Box<Rule<L>>),
@@ -59,7 +39,7 @@ pub enum Rule<L> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     else_rule: Option<Box<Rule<L>>>,
   },
-  /// Replaces the message of every violation the inner rule produces.
+  /// Replaces the message of the inner rule's violation.
   WithMessage {
     rule: Box<Rule<L>>,
     message: MessageOverride,
@@ -178,108 +158,61 @@ impl<L> Rule<L> {
     })
   }
 
-  /// `true` if the rule passes; stops at the first violation.
+  /// `true` if the rule passes.
   pub fn passes<T: ?Sized>(&self, value: &T) -> bool
   where
     L: Check<T>,
   {
-    let mut out = Violations::new();
-    self.run(value, &Context::fail_fast(), &mut out);
-    out.is_empty()
+    self.run(value).is_ok()
   }
 
-  /// Whether the rule passes, for `Not` and `When`. If a check could not run
-  /// (an unbound named check), that violation goes to `out` and the answer
-  /// is `None`, so a negation or a condition cannot turn it into a pass.
-  fn probe<T: ?Sized>(&self, value: &T, out: &mut Violations) -> Option<bool>
+  /// The one traversal. Returns the first violation.
+  fn run<T: ?Sized>(&self, value: &T) -> Result<(), Violation>
   where
     L: Check<T>,
   {
-    let mut attempt = Violations::new();
-    self.run(value, &Context::fail_fast(), &mut attempt);
-    let passed = attempt.is_empty();
-    let mut faulted = false;
-    for violation in attempt {
-      if violation.code() == ViolationCode::UnboundCheck {
-        out.push(violation);
-        faulted = true;
-      }
-    }
-    if faulted { None } else { Some(passed) }
-  }
+    // A check that could not run (an unbound named check) is not a "no":
+    // `Not` and `When` pass it on instead of acting on it.
+    let faulted = |v: &Violation| v.code() == ViolationCode::UnboundCheck;
 
-  /// The one traversal. Pushes violations into `out`.
-  fn run<T: ?Sized>(&self, value: &T, cx: &Context, out: &mut Violations)
-  where
-    L: Check<T>,
-  {
     match self {
-      Rule::Leaf(leaf) => {
-        if let Err(violation) = leaf.check(value, cx) {
-          out.push(violation);
-        }
-      }
-      Rule::All(rules) => {
-        let before = out.len();
-        for rule in rules {
-          rule.run(value, cx, out);
-          if cx.stop_on_first && out.len() > before {
-            return;
-          }
-        }
-      }
+      Rule::Leaf(leaf) => leaf.check(value),
+      Rule::All(rules) => rules.iter().try_for_each(|rule| rule.run(value)),
       Rule::Any(rules) => {
-        if rules.is_empty() {
-          out.push(Violation::new(ViolationCode::NoAlternatives));
-          return;
-        }
-        let mut failures = Violations::new();
+        let mut first = None;
         for rule in rules {
-          let mut attempt = Violations::new();
-          rule.run(value, cx, &mut attempt);
-          if attempt.is_empty() {
-            return;
+          match rule.run(value) {
+            Ok(()) => return Ok(()),
+            Err(violation) => first = first.or(Some(violation)),
           }
-          failures.append(&mut attempt);
         }
-        if cx.stop_on_first {
-          if let Some(violation) = failures.into_iter().next() {
-            out.push(violation);
-          }
-        } else {
-          out.append(&mut failures);
-        }
+        Err(first.unwrap_or_else(|| Violation::new(ViolationCode::NoAlternatives)))
       }
-      Rule::Not(rule) => {
-        if rule.probe(value, out) == Some(true) {
-          out.push(Violation::new(ViolationCode::NegationFailed));
-        }
-      }
+      Rule::Not(rule) => match rule.run(value) {
+        Ok(()) => Err(Violation::new(ViolationCode::NegationFailed)),
+        Err(violation) if faulted(&violation) => Err(violation),
+        Err(_) => Ok(()),
+      },
       Rule::When {
         condition,
         then_rule,
         else_rule,
-      } => match (condition.probe(value, out), else_rule) {
-        (Some(true), _) => then_rule.run(value, cx, out),
-        (Some(false), Some(rule)) => rule.run(value, cx, out),
-        _ => {}
+      } => match (condition.run(value), else_rule) {
+        (Ok(()), _) => then_rule.run(value),
+        (Err(violation), _) if faulted(&violation) => Err(violation),
+        (Err(_), Some(rule)) => rule.run(value),
+        (Err(_), None) => Ok(()),
       },
-      Rule::WithMessage { rule, message } => {
-        let mut inner = Violations::new();
-        rule.run(value, cx, &mut inner);
-        for violation in inner.iter_mut() {
-          violation.set_message(message);
-        }
-        out.append(&mut inner);
-      }
+      Rule::WithMessage { rule, message } => rule.run(value).map_err(|mut violation| {
+        violation.set_message(message);
+        violation
+      }),
     }
   }
 }
 
 impl<T: ?Sized, L: Check<T>> Validate<T> for Rule<L> {
-  fn validate(&self, value: &T, cx: &Context) -> Result<(), Violations> {
-    let mut out = Violations::new();
-    self.run(value, cx, &mut out);
-    out.into_result()
+  fn validate(&self, value: &T) -> Result<(), Violation> {
+    self.run(value)
   }
 }

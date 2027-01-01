@@ -5,15 +5,8 @@ use serde_json::json;
 use std::sync::LazyLock;
 use walrs_validation_poc::*;
 
-fn cx() -> Context {
-  Context::new()
-}
-
-fn codes(result: Result<(), Violations>) -> Vec<ViolationCode> {
-  result
-    .err()
-    .map(|vs| vs.iter().map(Violation::code).collect())
-    .unwrap_or_default()
+fn code(result: Result<(), Violation>) -> Option<ViolationCode> {
+  result.err().map(|violation| violation.code())
 }
 
 // ---------------------------------------------------------------------------
@@ -21,66 +14,64 @@ fn codes(result: Result<(), Violations>) -> Vec<ViolationCode> {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn all_collects_every_violation_or_stops_at_first() {
+fn all_stops_at_the_first_failure() {
   let rule = Rule::from(StrCheck::MinLength(5)).and(StrCheck::Email(Default::default()));
 
+  assert_eq!(code(rule.validate("a")), Some(ViolationCode::TooShort));
   assert_eq!(
-    codes(rule.validate("a", &cx())),
-    [ViolationCode::TooShort, ViolationCode::TypeMismatch]
+    code(rule.validate("abcdef")),
+    Some(ViolationCode::TypeMismatch)
   );
-  assert_eq!(
-    codes(rule.validate("a", &Context::fail_fast())),
-    [ViolationCode::TooShort]
-  );
-  assert!(rule.validate("user@example.com", &cx()).is_ok());
+  assert!(rule.validate("user@example.com").is_ok());
 }
 
 #[test]
 fn any_not_when_compose() {
   let email_or_host =
     Rule::from(StrCheck::Email(Default::default())).or(StrCheck::Hostname(Default::default()));
-  assert!(email_or_host.validate("example.com", &cx()).is_ok());
-  assert_eq!(email_or_host.validate("!!", &cx()).unwrap_err().len(), 2);
+  assert!(email_or_host.validate("example.com").is_ok());
+  // The first alternative's failure is the one reported.
+  assert_eq!(
+    code(email_or_host.validate("!!")),
+    Some(ViolationCode::TypeMismatch)
+  );
 
   // B7: an empty `Any` fails instead of passing.
   let empty = Rule::<StrCheck>::Any(vec![]);
   assert_eq!(
-    codes(empty.validate("x", &cx())),
-    [ViolationCode::NoAlternatives]
+    code(empty.validate("x")),
+    Some(ViolationCode::NoAlternatives)
   );
 
   let not_admin = Rule::from(StrCheck::Equals("admin".into())).not();
-  assert!(not_admin.validate("alice", &cx()).is_ok());
+  assert!(not_admin.validate("alice").is_ok());
   assert_eq!(
-    codes(not_admin.validate("admin", &cx())),
-    [ViolationCode::NegationFailed]
+    code(not_admin.validate("admin")),
+    Some(ViolationCode::NegationFailed)
   );
 
   // The condition is itself a rule, so there is no separate `Condition` type
   // and no second evaluation path (C11).
   let starts_with_a = StrCheck::pattern("^a").unwrap();
   let rule = Rule::from(StrCheck::MinLength(5)).when_else(starts_with_a, StrCheck::MaxLength(2));
-  assert!(rule.validate("apple", &cx()).is_ok());
-  assert_eq!(codes(rule.validate("ab", &cx())), [ViolationCode::TooShort]);
-  assert!(rule.validate("zz", &cx()).is_ok());
-  assert_eq!(codes(rule.validate("zzz", &cx())), [ViolationCode::TooLong]);
+  assert!(rule.validate("apple").is_ok());
+  assert_eq!(code(rule.validate("ab")), Some(ViolationCode::TooShort));
+  assert!(rule.validate("zz").is_ok());
+  assert_eq!(code(rule.validate("zzz")), Some(ViolationCode::TooLong));
 }
 
 #[test]
 fn numeric_rules_use_the_same_tree() {
   let rule = Rule::from(NumCheck::Max(100)).and(NumCheck::Step { min: 0, step: 5 });
-  assert!(rule.validate(&50, &cx()).is_ok());
+  assert!(rule.validate(&50).is_ok());
   assert_eq!(
-    codes(rule.validate(&-5, &cx())),
-    [ViolationCode::RangeUnderflow]
+    code(rule.validate(&-5)),
+    Some(ViolationCode::RangeUnderflow)
   );
+  assert_eq!(code(rule.validate(&7)), Some(ViolationCode::StepMismatch));
   assert_eq!(
-    codes(rule.validate(&7, &cx())),
-    [ViolationCode::StepMismatch]
-  );
-  assert_eq!(
-    codes(rule.validate(&105, &cx())),
-    [ViolationCode::RangeOverflow]
+    code(rule.validate(&105)),
+    Some(ViolationCode::RangeOverflow)
   );
 }
 
@@ -93,7 +84,7 @@ fn userland_value_type_and_leaf() {
     Below(u64),
   }
   impl Check<UserId> for IdCheck {
-    fn check(&self, value: &UserId, _cx: &Context) -> Result<(), Violation> {
+    fn check(&self, value: &UserId) -> Result<(), Violation> {
       let ok = match self {
         IdCheck::NonZero => value.0 != 0,
         IdCheck::Below(n) => value.0 < *n,
@@ -107,8 +98,11 @@ fn userland_value_type_and_leaf() {
   }
 
   let rule = Rule::from(IdCheck::NonZero).and(IdCheck::Below(1000));
-  assert!(rule.validate(&UserId(7), &cx()).is_ok());
-  assert_eq!(rule.validate(&UserId(0), &cx()).unwrap_err().len(), 1);
+  assert!(rule.validate(&UserId(7)).is_ok());
+  assert_eq!(
+    code(rule.validate(&UserId(0))),
+    Some(ViolationCode::Custom("user_id"))
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -119,31 +113,25 @@ fn userland_value_type_and_leaf() {
 #[test]
 fn step_counts_from_min_and_never_panics() {
   let odd = Rule::from(NumCheck::Step { min: 1, step: 2 });
-  assert!(odd.validate(&1, &cx()).is_ok());
-  assert!(odd.validate(&7, &cx()).is_ok());
-  assert_eq!(
-    codes(odd.validate(&4, &cx())),
-    [ViolationCode::StepMismatch]
-  );
-  assert_eq!(
-    codes(odd.validate(&-1, &cx())),
-    [ViolationCode::RangeUnderflow]
-  );
+  assert!(odd.validate(&1).is_ok());
+  assert!(odd.validate(&7).is_ok());
+  assert_eq!(code(odd.validate(&4)), Some(ViolationCode::StepMismatch));
+  assert_eq!(code(odd.validate(&-1)), Some(ViolationCode::RangeUnderflow));
 
   // No overflow at the extremes, and no panic on a step `bind` would reject.
   let wide = Rule::from(NumCheck::Step {
     min: i32::MIN,
     step: 2,
   });
-  assert!(wide.validate(&(i32::MAX - 1), &cx()).is_ok());
-  assert!(wide.validate(&i32::MAX, &cx()).is_err());
+  assert!(wide.validate(&(i32::MAX - 1)).is_ok());
+  assert!(wide.validate(&i32::MAX).is_err());
   for step in [-1, 0] {
     let rule = Rule::from(NumCheck::Step {
       min: i32::MIN,
       step,
     });
-    let _ = rule.validate(&i32::MIN, &cx());
-    let _ = rule.validate(&i32::MAX, &cx());
+    let _ = rule.validate(&i32::MIN);
+    let _ = rule.validate(&i32::MAX);
   }
 
   for (value, min, step, expected) in [
@@ -161,7 +149,7 @@ fn step_counts_from_min_and_never_panics() {
     (f64::MAX, 0.0, f64::MIN_POSITIVE, false),
   ] {
     let ok = Rule::from(NumCheck::Step { min, step })
-      .validate(&value, &cx())
+      .validate(&value)
       .is_ok();
     assert_eq!(ok, expected, "{value} from {min} step {step}");
   }
@@ -178,7 +166,7 @@ fn step_counts_from_min_and_never_panics() {
     (f32::MAX, 0.0, f32::MIN_POSITIVE, false),
   ] {
     let ok = Rule::from(NumCheck::Step { min, step })
-      .validate(&value, &cx())
+      .validate(&value)
       .is_ok();
     assert_eq!(ok, expected, "{value} from {min} step {step}");
   }
@@ -188,12 +176,9 @@ fn step_counts_from_min_and_never_panics() {
 #[test]
 fn exact_length_reports_the_right_direction() {
   let rule = Rule::from(StrCheck::ExactLength(5));
-  assert_eq!(codes(rule.validate("hi", &cx())), [ViolationCode::TooShort]);
-  assert_eq!(
-    codes(rule.validate("hello!!", &cx())),
-    [ViolationCode::TooLong]
-  );
-  assert!(rule.validate("héllo", &cx()).is_ok());
+  assert_eq!(code(rule.validate("hi")), Some(ViolationCode::TooShort));
+  assert_eq!(code(rule.validate("hello!!")), Some(ViolationCode::TooLong));
+  assert!(rule.validate("héllo").is_ok());
 }
 
 /// A pattern searches the value; the HTML `pattern` attribute matches all of
@@ -211,15 +196,15 @@ fn patterns_search_and_convert_for_html() {
 #[test]
 fn hostname_accepts_punycode_and_checks_ipv6_ranges() {
   let host = Rule::from(StrCheck::Hostname(Default::default()));
-  assert!(host.validate("example.xn--p1ai", &cx()).is_ok());
-  assert!(host.validate("EXAMPLE.COM.", &cx()).is_ok());
-  assert!(host.validate("1.2.3", &cx()).is_err());
-  assert!(host.validate("exa_mple.com", &cx()).is_err());
-  assert!(host.validate("localhost", &cx()).is_err());
+  assert!(host.validate("example.xn--p1ai").is_ok());
+  assert!(host.validate("EXAMPLE.COM.").is_ok());
+  assert!(host.validate("1.2.3").is_err());
+  assert!(host.validate("exa_mple.com").is_err());
+  assert!(host.validate("localhost").is_err());
 
   let email = Rule::from(StrCheck::Email(Default::default()));
-  assert!(email.validate("a@example.xn--p1ai", &cx()).is_ok());
-  assert!(email.validate("a..b@example.com", &cx()).is_err());
+  assert!(email.validate("a@example.xn--p1ai").is_ok());
+  assert!(email.validate("a..b@example.com").is_err());
 
   let public = Rule::from(StrCheck::Hostname(HostnameOptions {
     require_public_ip: true,
@@ -233,10 +218,10 @@ fn hostname_accepts_punycode_and_checks_ipv6_ranges() {
     "fc00::1",
     "::",
   ] {
-    assert!(public.validate(reserved, &cx()).is_err(), "{reserved}");
+    assert!(public.validate(reserved).is_err(), "{reserved}");
   }
   for ok in ["8.8.8.8", "2606:4700:4700::1111", "::ffff:8.8.8.8"] {
-    assert!(public.validate(ok, &cx()).is_ok(), "{ok}");
+    assert!(public.validate(ok).is_ok(), "{ok}");
   }
 }
 
@@ -373,10 +358,10 @@ fn named_checks_bind_from_the_registry() {
   .unwrap();
   let rule = parsed.bind(&reserved_names()).unwrap();
 
-  assert!(rule.validate("alice", &cx()).is_ok());
-  let err = rule.validate("root", &cx()).unwrap_err();
+  assert!(rule.validate("alice").is_ok());
+  let err = rule.validate("root").unwrap_err();
   assert_eq!(err.to_string(), "That name is reserved.");
-  assert_eq!(err.first().unwrap().code().as_str(), "reserved_name");
+  assert_eq!(err.code().as_str(), "reserved_name");
 }
 
 /// A named check that was never bound fails, and neither `Not` nor a `When`
@@ -384,15 +369,15 @@ fn named_checks_bind_from_the_registry() {
 #[test]
 fn unbound_named_checks_never_pass() {
   let unbound = || Rule::from(StrCheck::named("not_banned"));
-  let fault = [ViolationCode::UnboundCheck];
+  let fault = Some(ViolationCode::UnboundCheck);
 
-  assert_eq!(codes(unbound().validate("alice", &cx())), fault);
-  assert_eq!(codes(unbound().not().validate("alice", &cx())), fault);
+  assert_eq!(code(unbound().validate("alice")), fault);
+  assert_eq!(code(unbound().not().validate("alice")), fault);
   assert_eq!(
-    codes(
+    code(
       Rule::from(StrCheck::MinLength(1))
         .when(unbound())
-        .validate("alice", &cx())
+        .validate("alice")
     ),
     fault
   );
@@ -414,9 +399,9 @@ fn unbound_named_checks_never_pass() {
 #[test]
 fn violations_carry_parameters() {
   let err = Rule::from(StrCheck::MinLength(3))
-    .validate("a", &cx())
+    .validate("a")
     .unwrap_err();
-  let v = err.first().unwrap();
+  let v = &err;
   assert_eq!(v.code(), ViolationCode::TooShort);
   assert_eq!(v.param("min"), Some(&Param::Int(3)));
   assert_eq!(v.param("actual"), Some(&Param::Int(1)));
@@ -444,9 +429,9 @@ impl Messages for Catalogue {
 #[test]
 fn messages_come_from_the_apps_catalogue() {
   let err = Rule::from(StrCheck::MinLength(3))
-    .validate("a", &cx())
+    .validate("a")
     .unwrap_err();
-  let v = err.first().unwrap();
+  let v = &err;
   assert_eq!(Catalogue.render(v, Some("es")), "Mínimo 3 caracteres.");
   assert_eq!(
     Catalogue.render(v, None),
@@ -456,19 +441,19 @@ fn messages_come_from_the_apps_catalogue() {
   // Rendered text is added only when a catalogue is supplied.
   assert_eq!(
     serde_json::to_value(err.rendered(&Catalogue, Some("es"))).unwrap(),
-    json!([{
+    json!({
       "code": "too_short",
       "params": {"min": 3, "actual": 1},
       "message": "Mínimo 3 caracteres."
-    }])
+    })
   );
 }
 
 #[test]
 fn message_keys_make_overrides_translatable() {
   let rule = Rule::from(StrCheck::MinLength(8)).with_message_key("signup-password-short");
-  let err = rule.validate("abc", &cx()).unwrap_err();
-  let v = err.first().unwrap();
+  let err = rule.validate("abc").unwrap_err();
+  let v = &err;
 
   assert_eq!(v.message_key(), Some("signup-password-short"));
   assert_eq!(
@@ -490,8 +475,8 @@ fn message_keys_make_overrides_translatable() {
 #[test]
 fn with_message_overrides_text_but_keeps_code_and_params() {
   let rule = Rule::from(StrCheck::MinLength(8)).with_message("Password too short.");
-  let err = rule.validate("abc", &cx()).unwrap_err();
-  let v = err.first().unwrap();
+  let err = rule.validate("abc").unwrap_err();
+  let v = &err;
   assert_eq!(v.to_string(), "Password too short.");
   assert_eq!(v.code(), ViolationCode::TooShort);
   assert_eq!(v.param("min"), Some(&Param::Int(8)));
@@ -509,20 +494,20 @@ fn presence_is_decided_by_the_field() {
     .rule(StrCheck::MinLength(2));
 
   assert_eq!(
-    codes(required.validate_option(None, &cx())),
-    [ViolationCode::ValueMissing]
+    code(required.validate_option(None)),
+    Some(ViolationCode::ValueMissing)
   );
-  assert!(optional.validate_option(None, &cx()).is_ok());
+  assert!(optional.validate_option(None).is_ok());
   assert_eq!(
-    codes(optional.validate_option(Some("a"), &cx())),
-    [ViolationCode::TooShort]
+    code(optional.validate_option(Some("a"))),
+    Some(ViolationCode::TooShort)
   );
 }
 
 struct NameIsFree;
 
 impl AsyncCheck<str> for NameIsFree {
-  fn check<'a>(&'a self, value: &'a str, _cx: &'a Context) -> BoxFuture<'a, Result<(), Violation>> {
+  fn check<'a>(&'a self, value: &'a str) -> BoxFuture<'a, Result<(), Violation>> {
     Box::pin(async move {
       if value == "taken" {
         Err(
@@ -544,19 +529,15 @@ async fn async_checks_run_after_sync_rules() {
     .async_check(NameIsFree);
 
   assert!(field.has_async_checks());
-  assert!(field.validate_async("alice", &cx()).await.is_ok());
+  assert!(field.validate_async("alice").await.is_ok());
   assert_eq!(
-    field
-      .validate_async("taken", &cx())
-      .await
-      .unwrap_err()
-      .to_string(),
+    field.validate_async("taken").await.unwrap_err().to_string(),
     "Username already taken."
   );
   // The sync rule fails first; the lookup is not attempted.
   assert_eq!(
-    codes(field.validate_async("ab", &cx()).await),
-    [ViolationCode::TooShort]
+    code(field.validate_async("ab").await),
+    Some(ViolationCode::TooShort)
   );
 }
 
@@ -611,7 +592,7 @@ fn parsing_changes_type_then_numeric_rules_apply() {
   let age_rule = Rule::from(NumCheck::Range { min: 0u8, max: 130 });
 
   let age: u8 = FromStrParse::new().parse(" 42 ").unwrap();
-  assert!(age_rule.validate(&age, &cx()).is_ok());
+  assert!(age_rule.validate(&age).is_ok());
 
   let err = FromStrParse::<u8>::new().parse("forty").unwrap_err();
   assert_eq!(err.code(), ViolationCode::BadInput);
@@ -645,9 +626,9 @@ struct Address {
 }
 
 impl Fieldset for Address {
-  fn validate(&self, cx: &Context) -> Result<(), FieldViolations> {
+  fn validate(&self) -> Result<(), FieldViolations> {
     let mut out = FieldViolations::new();
-    out.record(Path::field(CITY.name), CITY.validate(&self.city, cx));
+    out.record(Path::field(CITY.name), CITY.validate(&self.city));
     out.into_result()
   }
 }
@@ -671,21 +652,21 @@ impl Fieldset for Signup {
     self
   }
 
-  fn validate(&self, cx: &Context) -> Result<(), FieldViolations> {
+  fn validate(&self) -> Result<(), FieldViolations> {
     let mut out = FieldViolations::new();
-    out.record(Path::field(EMAIL.name), EMAIL.validate(&self.email, cx));
+    out.record(Path::field(EMAIL.name), EMAIL.validate(&self.email));
     out.record(
       Path::field(PASSWORD.name),
-      PASSWORD.validate(&self.password, cx),
+      PASSWORD.validate(&self.password),
     );
     out.record(
       Path::field(NICKNAME.name),
-      NICKNAME.validate_option(self.nickname.as_deref(), cx),
+      NICKNAME.validate_option(self.nickname.as_deref()),
     );
     for (i, tag) in self.tags.iter().enumerate() {
-      out.record(Path::field(TAG.name).index(i), TAG.validate(tag, cx));
+      out.record(Path::field(TAG.name).index(i), TAG.validate(tag));
     }
-    if let Err(nested) = self.address.validate(cx) {
+    if let Err(nested) = self.address.validate() {
       out.nest(&Path::field("address"), nested);
     }
     if self.password != self.password_confirm {
@@ -718,7 +699,7 @@ fn create_account(form: Validated<Signup>) -> String {
 
 #[test]
 fn fieldset_sanitize_returns_validated() {
-  let validated = valid_signup().sanitize(&cx()).unwrap();
+  let validated = valid_signup().sanitize().unwrap();
   assert_eq!(create_account(validated), "alice@example.com");
 }
 
@@ -732,7 +713,7 @@ fn fieldset_reports_structured_paths() {
     tags: vec!["ok".into(), "Not OK".into()],
     address: Address { city: " ".into() },
   };
-  let err = form.sanitize(&cx()).unwrap_err();
+  let err = form.sanitize().unwrap_err();
 
   assert_eq!(
     err.to_string(),

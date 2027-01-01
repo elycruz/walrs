@@ -16,7 +16,7 @@ committing to a rewrite.
 | D1 leaf-typed rule tree | `src/rule.rs`, `src/string.rs`, `src/number.rs` | `Rule<L>` with one traversal; `StrCheck`, `NumCheck<N>` leaves; a leaf on the wrong value type does not compile |
 | D2 the rule is its own wire format | `src/string.rs`, `src/number.rs` | `StrCheck` and `NumCheck<N>` serialize and deserialize directly; a bad regex is a parse error; `bind()` attaches named checks and rejects unknown names, non-finite numbers, inverted ranges and non-positive steps |
 | D3 presence on the field | `src/field.rs` | `Presence::{Required, Optional}`; rules only see present values |
-| D4 one validation trait | `src/rule.rs` | `Validate::validate(&value, &Context)`; `Context` carries stop-on-first |
+| D4 one validation trait | `src/rule.rs` | `Validate::validate(&value) -> Result<(), Violation>`; a rule stops at its first failure, a fieldset reports one violation per failing value |
 | D5 async as a separate type | `src/field.rs` | `AsyncCheck`, run by `Field::validate_async` after the sync rule passes |
 | D6 data-carrying violations | `src/violation.rs` | `ViolationCode` + params, `Messages` catalogue, message keys, `rendered()`, `Path` / `FieldViolations` |
 | D7 filters and parsing | `src/filter.rs` | `StrFilter` (borrows when unchanged), `Parse` with a different output type |
@@ -24,10 +24,10 @@ committing to a rewrite.
 | D8 field and fieldset | `src/field.rs`, `tests/poc.rs` | `Field`, `Validated<T>`, and a hand-written `Fieldset` with nested, indexed and form-level paths |
 
 ```rust
-use walrs_validation_poc::{Context, Rule, StrCheck, Validate};
+use walrs_validation_poc::{Rule, StrCheck, Validate};
 
 let rule = Rule::from(StrCheck::MinLength(3)).and(StrCheck::MaxLength(20));
-assert!(rule.validate("hello", &Context::new()).is_ok());
+assert!(rule.validate("hello").is_ok());
 ```
 
 `tests/poc.rs` pins the behaviours the review found broken in
@@ -110,7 +110,7 @@ Still to do for this requirement:
 
 **Went well**
 
-- The traversal is about 60 lines and is the only one. String, numeric and a
+- The traversal is about 40 lines and is the only one. String, numeric and a
   user-defined leaf all go through it.
 - Making a `When` condition an ordinary rule removed the separate `Condition`
   type and its second evaluation path.
@@ -142,6 +142,10 @@ Still to do for this requirement:
   treating it as a failed condition; inside an `Any`, another alternative can
   still pass. "Every rule is runnable" is no longer a type-level guarantee.
 - Rules on collection items are a loop in the fieldset, not a combinator.
+- A value's rule reports only its first failure, so a form cannot show every
+  problem with one field at once. There is no per-call context either; a
+  rule that needs one (a clock for date rules, request state for a custom
+  check) would have to bring a parameter back to `Check::check`.
 
 **Assessment**
 

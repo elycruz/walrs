@@ -1,7 +1,7 @@
 //! Fields, presence, async checks, and the fieldset contract (D3, D5, D8).
 
-use crate::rule::{Check, Context, Rule, Validate};
-use crate::violation::{FieldViolations, Violation, ViolationCode, Violations};
+use crate::rule::{Check, Rule, Validate};
+use crate::violation::{FieldViolations, Violation, ViolationCode};
 use serde::ser::SerializeMap;
 use serde::{Serialize, Serializer};
 use std::future::Future;
@@ -25,7 +25,7 @@ pub type BoxFuture<'a, O> = Pin<Box<dyn Future<Output = O> + Send + 'a>>;
 /// It is a separate type from [`Rule`]: no sync method accepts one, so an
 /// async check cannot be skipped by calling the wrong method.
 pub trait AsyncCheck<T: ?Sized>: Send + Sync {
-  fn check<'a>(&'a self, value: &'a T, cx: &'a Context) -> BoxFuture<'a, Result<(), Violation>>;
+  fn check<'a>(&'a self, value: &'a T) -> BoxFuture<'a, Result<(), Violation>>;
 }
 
 /// One named input: presence, a sync rule, and async checks.
@@ -68,39 +68,34 @@ impl<T: ?Sized, L: Check<T>> Field<T, L> {
   }
 
   /// Validates a present value with the sync rule.
-  pub fn validate(&self, value: &T, cx: &Context) -> Result<(), Violations> {
+  pub fn validate(&self, value: &T) -> Result<(), Violation> {
     match &self.rule {
-      Some(rule) => rule.validate(value, cx),
+      Some(rule) => rule.validate(value),
       None => Ok(()),
     }
   }
 
   /// Validates a possibly missing value: presence first, then the rule.
-  pub fn validate_option(&self, value: Option<&T>, cx: &Context) -> Result<(), Violations> {
+  pub fn validate_option(&self, value: Option<&T>) -> Result<(), Violation> {
     match (value, self.presence) {
-      (Some(value), _) => self.validate(value, cx),
+      (Some(value), _) => self.validate(value),
       (None, Presence::Optional) => Ok(()),
-      (None, Presence::Required) => Err(Violation::new(ViolationCode::ValueMissing).into()),
+      (None, Presence::Required) => Err(Violation::new(ViolationCode::ValueMissing)),
     }
   }
 
-  /// Runs the sync rule, then, only if it passed, the async checks.
-  pub async fn validate_async(&self, value: &T, cx: &Context) -> Result<(), Violations>
+  /// Runs the sync rule, then, only if it passed, the async checks, in
+  /// order, stopping at the first failure.
+  pub async fn validate_async(&self, value: &T) -> Result<(), Violation>
   where
     T: Sync,
     L: Sync,
   {
-    self.validate(value, cx)?;
-    let mut out = Violations::new();
+    self.validate(value)?;
     for check in &self.async_checks {
-      if let Err(violation) = check.check(value, cx).await {
-        out.push(violation);
-        if cx.stop_on_first {
-          break;
-        }
-      }
+      check.check(value).await?;
     }
-    out.into_result()
+    Ok(())
   }
 }
 
@@ -148,12 +143,12 @@ pub trait Fieldset: Sized {
   }
 
   /// Validates every field and any cross-field rules.
-  fn validate(&self, cx: &Context) -> Result<(), FieldViolations>;
+  fn validate(&self) -> Result<(), FieldViolations>;
 
   /// Filters, validates, and marks the result as validated.
-  fn sanitize(self, cx: &Context) -> Result<Validated<Self>, FieldViolations> {
+  fn sanitize(self) -> Result<Validated<Self>, FieldViolations> {
     let filtered = self.filter();
-    filtered.validate(cx)?;
+    filtered.validate()?;
     Ok(Validated(filtered))
   }
 }

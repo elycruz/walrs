@@ -1,6 +1,6 @@
 //! Numeric leaves (D1). Plain data; `bind` checks the configuration.
 
-use crate::rule::{Check, Context, Rule};
+use crate::rule::{Check, Rule};
 use crate::string::ConfigError;
 use crate::violation::{Param, Violation, ViolationCode};
 use serde::{Deserialize, Serialize};
@@ -131,7 +131,7 @@ impl<N: Number> Rule<NumCheck<N>> {
 }
 
 impl<N: Number> Check<N> for NumCheck<N> {
-  fn check(&self, value: &N, _cx: &Context) -> Result<(), Violation> {
+  fn check(&self, value: &N) -> Result<(), Violation> {
     let value = *value;
     let nan = || Violation::new(ViolationCode::NotANumber);
     let at_least = |min: N| match value.partial_cmp(&min) {
