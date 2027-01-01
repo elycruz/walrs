@@ -31,7 +31,11 @@ impl HtmlConstraints for StrCheck {
       StrCheck::NotBlank => out.push(("pattern", NOT_BLANK_PATTERN.to_owned())),
       StrCheck::MinLength(n) => out.push(("minlength", n.to_string())),
       StrCheck::MaxLength(n) => out.push(("maxlength", n.to_string())),
-      StrCheck::Pattern(pattern) => out.push(("pattern", pattern.as_str().to_owned())),
+      StrCheck::ExactLength(n) => {
+        out.push(("minlength", n.to_string()));
+        out.push(("maxlength", n.to_string()));
+      }
+      StrCheck::Pattern(pattern) => out.push(("pattern", pattern.to_html_pattern())),
       StrCheck::Email(_) => out.push(("type", "email".to_owned())),
       StrCheck::Equals(_) | StrCheck::OneOf(_) | StrCheck::Hostname(_) | StrCheck::Named(_) => {}
     }
@@ -43,6 +47,10 @@ impl<N: Number> HtmlConstraints for NumCheck<N> {
     match self {
       NumCheck::Min(n) => out.push(("min", n.to_string())),
       NumCheck::Max(n) => out.push(("max", n.to_string())),
+      NumCheck::Range { min, max } => {
+        out.push(("min", min.to_string()));
+        out.push(("max", max.to_string()));
+      }
       NumCheck::Step { min, step } => {
         out.push(("min", min.to_string()));
         out.push(("step", step.to_string()));

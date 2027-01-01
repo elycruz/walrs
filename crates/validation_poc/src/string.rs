@@ -67,6 +67,7 @@ impl Default for EmailOptions {
 pub enum ConfigError {
   InvalidPattern { pattern: String, error: String },
   UnknownCheck(String),
+  InvertedRange { min: String, max: String },
   NonPositiveStep,
   InvalidNumber(&'static str),
 }
@@ -76,6 +77,7 @@ impl fmt::Display for ConfigError {
     match self {
       Self::InvalidPattern { pattern, error } => write!(f, "invalid pattern `{pattern}`: {error}"),
       Self::UnknownCheck(name) => write!(f, "no check registered under `{name}`"),
+      Self::InvertedRange { min, max } => write!(f, "range min {min} is greater than max {max}"),
       Self::NonPositiveStep => f.write_str("step must be greater than zero"),
       Self::InvalidNumber(what) => write!(f, "{what} must be a finite number"),
     }
@@ -84,9 +86,22 @@ impl fmt::Display for ConfigError {
 
 impl std::error::Error for ConfigError {}
 
-/// A regex that must match the whole value, as the HTML `pattern` attribute
-/// does. Serializes as its source; deserializing compiles it, so a bad regex
-/// is a parse error.
+/// A regex that must match somewhere in the value; anchor it with `^` and
+/// `$` to match the whole value. Serializes as its source; deserializing
+/// compiles it, so a bad regex is a parse error.
+///
+/// # Using a pattern in HTML or JavaScript
+///
+/// - The HTML `pattern` attribute matches the whole value, so the source
+///   cannot be copied into it. Use [`Pattern::to_html_pattern`].
+/// - In JavaScript, `new RegExp(source, "v").test(value)` searches the way
+///   this type does, so the source can be used as is.
+/// - Either way the source is Rust `regex` syntax. Browsers read it as
+///   JavaScript: the common core (classes, groups, quantifiers, anchors,
+///   alternation) is the same, but `(?P<name>..)`, `(?x)` and other inline
+///   flags, `\z`, `\A`, and POSIX classes such as `[[:alpha:]]` are not
+///   JavaScript, and `\d`, `\w` and `\s` are Unicode-aware here and ASCII
+///   there. Nothing in this crate translates or checks that.
 #[derive(Clone)]
 pub struct Pattern {
   source: String,
@@ -95,22 +110,26 @@ pub struct Pattern {
 
 impl Pattern {
   pub fn new(source: &str) -> Result<Self, ConfigError> {
-    let invalid = |e: regex::Error| ConfigError::InvalidPattern {
+    let regex = regex::Regex::new(source).map_err(|e| ConfigError::InvalidPattern {
       pattern: source.to_owned(),
       error: e.to_string(),
-    };
-    // The source must be valid by itself: `a)|(b` would otherwise become
-    // valid, and wrong, once wrapped.
-    regex::Regex::new(source).map_err(invalid)?;
+    })?;
     Ok(Self {
       source: source.to_owned(),
-      regex: regex::Regex::new(&format!(r"\A(?:{source})\z")).map_err(invalid)?,
+      regex,
     })
   }
 
-  /// The pattern as written, without the whole-value anchors.
+  /// The pattern as written.
   pub fn as_str(&self) -> &str {
     &self.source
+  }
+
+  /// The value for an HTML `pattern` attribute with the same meaning: the
+  /// source wrapped so that it may match anywhere in the value. The regex
+  /// syntax itself is not translated; see the type's docs.
+  pub fn to_html_pattern(&self) -> String {
+    format!(r"[\s\S]*(?:{})[\s\S]*", self.source)
   }
 
   pub fn is_match(&self, value: &str) -> bool {
@@ -230,9 +249,10 @@ impl<T: ?Sized, F: Fn(&T) -> Result<(), Violation>> Check<T> for FnCheck<F> {
 pub enum StrCheck {
   /// Not empty and not whitespace-only.
   NotBlank,
-  /// Length in characters. For an exact length, combine with `MaxLength`.
+  /// Lengths are in characters.
   MinLength(usize),
   MaxLength(usize),
+  ExactLength(usize),
   Pattern(Pattern),
   Equals(String),
   OneOf(Vec<String>),
@@ -332,6 +352,14 @@ impl Check<str> for StrCheck {
           Err(too_long(*max, actual))
         } else {
           Ok(())
+        }
+      }
+      Self::ExactLength(expected) => {
+        let actual = value.chars().count();
+        match actual.cmp(expected) {
+          std::cmp::Ordering::Less => Err(too_short(*expected, actual)),
+          std::cmp::Ordering::Greater => Err(too_long(*expected, actual)),
+          std::cmp::Ordering::Equal => Ok(()),
         }
       }
       Self::Pattern(pattern) => {

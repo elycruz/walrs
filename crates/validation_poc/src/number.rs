@@ -62,12 +62,16 @@ macro_rules! impl_number_float {
 
 impl_number_float!(f32, f64);
 
-/// A numeric check. For a range, combine `Min` and `Max`.
+/// A numeric check.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "config", rename_all = "snake_case")]
 pub enum NumCheck<N> {
   Min(N),
   Max(N),
+  Range {
+    min: N,
+    max: N,
+  },
   /// The value must be `min`, `min + step`, `min + 2 * step`, ... This is
   /// how HTML's `step` works: it counts from `min`, so a step cannot be
   /// given without one, and it also enforces the lower bound.
@@ -93,6 +97,17 @@ impl<N: Number> NumCheck<N> {
       Self::Max(n) => finite(*n, "max"),
       Self::Equals(n) => finite(*n, "expected value"),
       Self::OneOf(items) => items.iter().try_for_each(|n| finite(*n, "allowed value")),
+      Self::Range { min, max } => {
+        finite(*min, "min")?;
+        finite(*max, "max")?;
+        if min > max {
+          return Err(ConfigError::InvertedRange {
+            min: min.to_string(),
+            max: max.to_string(),
+          });
+        }
+        Ok(())
+      }
       Self::Step { min, step } => {
         finite(*min, "min")?;
         finite(*step, "step")?;
@@ -107,7 +122,8 @@ impl<N: Number> NumCheck<N> {
 }
 
 impl<N: Number> Rule<NumCheck<N>> {
-  /// Checks every leaf's configuration: finite operands, positive steps.
+  /// Checks every leaf's configuration: finite operands, `min <= max`,
+  /// positive steps.
   /// The numeric counterpart of `Rule::<StrCheck>::bind`.
   pub fn bind(&self) -> Result<Self, ConfigError> {
     self.try_map(&mut |leaf| leaf.check_config().map(|()| leaf.clone()))
@@ -126,15 +142,18 @@ impl<N: Number> Check<N> for NumCheck<N> {
       None => Err(nan()),
     };
 
+    let at_most = |max: N| match value.partial_cmp(&max) {
+      Some(Ordering::Greater) => {
+        Err(Violation::new(ViolationCode::RangeOverflow).with("max", max.to_param()))
+      }
+      Some(_) => Ok(()),
+      None => Err(nan()),
+    };
+
     match self {
       Self::Min(min) => at_least(*min),
-      Self::Max(max) => match value.partial_cmp(max) {
-        Some(Ordering::Greater) => {
-          Err(Violation::new(ViolationCode::RangeOverflow).with("max", max.to_param()))
-        }
-        Some(_) => Ok(()),
-        None => Err(nan()),
-      },
+      Self::Max(max) => at_most(*max),
+      Self::Range { min, max } => at_least(*min).and_then(|()| at_most(*max)),
       Self::Step { min, step } => {
         at_least(*min)?;
         if value.is_on_step(*min, *step) {

@@ -14,7 +14,7 @@ committing to a rewrite.
 | Design point | Where | What it shows |
 |---|---|---|
 | D1 leaf-typed rule tree | `src/rule.rs`, `src/string.rs`, `src/number.rs` | `Rule<L>` with one traversal; `StrCheck`, `NumCheck<N>` leaves; a leaf on the wrong value type does not compile |
-| D2 the rule is its own wire format | `src/string.rs`, `src/number.rs` | `StrCheck` and `NumCheck<N>` serialize and deserialize directly; a bad regex is a parse error; `bind()` attaches named checks and rejects unknown names, non-finite numbers and non-positive steps |
+| D2 the rule is its own wire format | `src/string.rs`, `src/number.rs` | `StrCheck` and `NumCheck<N>` serialize and deserialize directly; a bad regex is a parse error; `bind()` attaches named checks and rejects unknown names, non-finite numbers, inverted ranges and non-positive steps |
 | D3 presence on the field | `src/field.rs` | `Presence::{Required, Optional}`; rules only see present values |
 | D4 one validation trait | `src/rule.rs` | `Validate::validate(&value, &Context)`; `Context` carries stop-on-first |
 | D5 async as a separate type | `src/field.rs` | `AsyncCheck`, run by `Field::validate_async` after the sync rule passes |
@@ -62,11 +62,13 @@ server errors.
 | `Presence::Required` | `required` | `valueMissing` / `value_missing` |
 | `StrCheck::MinLength` | `minlength` | `tooShort` / `too_short` |
 | `StrCheck::MaxLength` | `maxlength` | `tooLong` / `too_long` |
-| `StrCheck::Pattern` | `pattern` | `patternMismatch` / `pattern_mismatch` |
+| `StrCheck::ExactLength` | `minlength` and `maxlength` | `tooShort`, `tooLong` / `too_short`, `too_long` |
+| `StrCheck::Pattern` | `pattern`, converted by `Pattern::to_html_pattern()` | `patternMismatch` / `pattern_mismatch` |
 | `StrCheck::NotBlank` | `pattern="[\s\S]*\S[\s\S]*"` | `patternMismatch` in the browser, `value_missing` from the server |
 | `StrCheck::Email` | `type="email"` | `typeMismatch` / `type_mismatch` with `type: "email"` |
 | `NumCheck::Min` | `min` | `rangeUnderflow` / `range_underflow` |
 | `NumCheck::Max` | `max` | `rangeOverflow` / `range_overflow` |
+| `NumCheck::Range` | `min` and `max` | `rangeUnderflow`, `rangeOverflow` |
 | `NumCheck::Step { min, step }` | `min` and `step` | `stepMismatch` / `step_mismatch` |
 | `FromStrParse` failure | none (the browser does this for `type="number"`) | `badInput` / `bad_input` |
 | `Equals`, `OneOf`, `Hostname`, named checks | none | JavaScript only |
@@ -75,8 +77,13 @@ server errors.
 Decisions that follow from the requirement:
 
 - A step counts from its `min`, so `Step` carries one and enforces it.
-- A pattern must match the whole value.
-- There is no `ExactLength` or `Range`; they are a min and a max.
+- A pattern searches the value. The HTML `pattern` attribute matches the
+  whole value instead, so the emitter wraps the source
+  (`[\s\S]*(?:source)[\s\S]*`, from `Pattern::to_html_pattern()`). In
+  JavaScript, `new RegExp(source, "v").test(value)` already searches, so the
+  source from the JSON rule is used as is.
+- The regex syntax is not translated. Patterns are Rust `regex` syntax and
+  browsers read them as JavaScript; the differences are listed on `Pattern`.
 - Attributes are never stricter than the server. What HTML cannot express
   exactly is left out; two patterns are folded into one with a lookahead.
 - `serde_json::to_string(&field)` is what JavaScript gets. It holds the whole
@@ -89,9 +96,7 @@ Still to do for this requirement:
   registered under the same name on the client.
 - `TypeMismatch` is only produced for email so far; URL is not ported.
 - Known differences: HTML counts length in UTF-16 units and this crate in
-  characters, so they differ for emoji; patterns are written in Rust regex
-  syntax, and one that is not also valid JavaScript will not work in the
-  browser; JavaScript's `\s` and Rust's `trim` disagree on U+FEFF and U+0085.
+  characters, so they differ for emoji; JavaScript's `\s` and Rust's `trim` disagree on U+FEFF and U+0085.
 
 ## What is left out
 
@@ -136,8 +141,6 @@ Still to do for this requirement:
   reports `UnboundCheck`, and `Not` and `When` pass that on instead of
   treating it as a failed condition; inside an `Any`, another alternative can
   still pass. "Every rule is runnable" is no longer a type-level guarantee.
-- Without `Range`, `Min(10)` and `Max(0)` in one rule is not detected as
-  unsatisfiable.
 - Rules on collection items are a loop in the fieldset, not a combinator.
 
 **Assessment**

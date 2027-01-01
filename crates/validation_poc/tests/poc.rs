@@ -58,7 +58,7 @@ fn any_not_when_compose() {
 
   // The condition is itself a rule, so there is no separate `Condition` type
   // and no second evaluation path (C11).
-  let starts_with_a = StrCheck::pattern("a.*").unwrap();
+  let starts_with_a = StrCheck::pattern("^a").unwrap();
   let rule = Rule::from(StrCheck::MinLength(5)).when_else(starts_with_a, StrCheck::MaxLength(2));
   assert!(rule.validate("apple", &cx()).is_ok());
   assert_eq!(codes(rule.validate("ab", &cx())), [ViolationCode::TooShort]);
@@ -184,10 +184,10 @@ fn step_counts_from_min_and_never_panics() {
   }
 }
 
-/// C8: an exact length is a min and a max, so the direction is always right.
+/// C8
 #[test]
-fn exact_length_is_min_and_max() {
-  let rule = Rule::from(StrCheck::MinLength(5)).and(StrCheck::MaxLength(5));
+fn exact_length_reports_the_right_direction() {
+  let rule = Rule::from(StrCheck::ExactLength(5));
   assert_eq!(codes(rule.validate("hi", &cx())), [ViolationCode::TooShort]);
   assert_eq!(
     codes(rule.validate("hello!!", &cx())),
@@ -196,14 +196,15 @@ fn exact_length_is_min_and_max() {
   assert!(rule.validate("héllo", &cx()).is_ok());
 }
 
-/// A pattern matches the whole value, as the HTML `pattern` attribute does.
+/// A pattern searches the value; the HTML `pattern` attribute matches all of
+/// it, so the attribute gets a converted form.
 #[test]
-fn patterns_match_the_whole_value() {
-  let rule = Rule::from(StrCheck::pattern("[a-z]+|[0-9]+").unwrap());
-  assert!(rule.validate("abc", &cx()).is_ok());
-  assert!(rule.validate("123", &cx()).is_ok());
-  assert!(rule.validate("abc1", &cx()).is_err());
-  assert!(rule.validate(" abc", &cx()).is_err());
+fn patterns_search_and_convert_for_html() {
+  let pattern = Pattern::new("^[a-z]+").unwrap();
+  assert!(pattern.is_match("abc1"));
+  assert!(!pattern.is_match("1abc"));
+  assert_eq!(pattern.as_str(), "^[a-z]+");
+  assert_eq!(pattern.to_html_pattern(), r"[\s\S]*(?:^[a-z]+)[\s\S]*");
 }
 
 /// C9, C10
@@ -249,7 +250,7 @@ fn every_rule_tree_round_trips() {
   let rule = Rule::from(StrCheck::NotBlank)
     .and(Rule::from(StrCheck::MinLength(3)).with_message("Too short."))
     .and(Rule::from(StrCheck::MaxLength(20)).with_message_key("signup-name-too-long"))
-    .and(Rule::from(StrCheck::Email(Default::default())).when(StrCheck::pattern(".*@.*").unwrap()))
+    .and(Rule::from(StrCheck::Email(Default::default())).when(StrCheck::pattern("@").unwrap()))
     .and(Rule::from(StrCheck::custom("not_banned", |_| Ok(()))).not());
 
   let value = serde_json::to_value(&rule).unwrap();
@@ -266,7 +267,7 @@ fn every_rule_tree_round_trips() {
         "message": {"key": "signup-name-too-long"}
       }},
       {"type": "when", "config": {
-        "condition": {"type": "pattern", "config": ".*@.*"},
+        "condition": {"type": "pattern", "config": "@"},
         "then_rule": {"type": "email", "config": {
           "allow_dns": true, "allow_local": false, "max_local_part_length": 64
         }}
@@ -320,10 +321,6 @@ fn config_errors_surface_at_parse_or_bind() {
     StrCheck::pattern("("),
     Err(ConfigError::InvalidPattern { .. })
   ));
-  assert!(matches!(
-    StrCheck::pattern("a)|(b"),
-    Err(ConfigError::InvalidPattern { .. })
-  ));
   let err = serde_json::from_value::<StrCheck>(json!({"type": "pattern", "config": "("}))
     .unwrap_err()
     .to_string();
@@ -336,6 +333,10 @@ fn config_errors_surface_at_parse_or_bind() {
     ConfigError::UnknownCheck("nope".into())
   );
 
+  assert!(matches!(
+    Rule::from(NumCheck::Range { min: 10, max: 0 }).bind(),
+    Err(ConfigError::InvertedRange { .. })
+  ));
   for step in [0.0, -0.5] {
     assert_eq!(
       Rule::from(NumCheck::Step { min: 0.0, step })
@@ -607,7 +608,7 @@ fn filters_apply_unicode_case_mappings() {
 
 #[test]
 fn parsing_changes_type_then_numeric_rules_apply() {
-  let age_rule = Rule::from(NumCheck::Min(0u8)).and(NumCheck::Max(130));
+  let age_rule = Rule::from(NumCheck::Range { min: 0u8, max: 130 });
 
   let age: u8 = FromStrParse::new().parse(" 42 ").unwrap();
   assert!(age_rule.validate(&age, &cx()).is_ok());
@@ -635,7 +636,7 @@ static NICKNAME: LazyLock<StrField> = LazyLock::new(|| {
     .rule(Rule::from(StrCheck::MinLength(2)).and(StrCheck::MaxLength(20)))
 });
 static TAG: LazyLock<StrField> =
-  LazyLock::new(|| StrField::new("tags").rule(StrCheck::pattern("[a-z]+").unwrap()));
+  LazyLock::new(|| StrField::new("tags").rule(StrCheck::pattern("^[a-z]+$").unwrap()));
 static CITY: LazyLock<StrField> = LazyLock::new(|| StrField::new("city").rule(StrCheck::NotBlank));
 
 #[derive(Debug, Clone, PartialEq)]
@@ -738,7 +739,7 @@ fn fieldset_reports_structured_paths() {
     "email: Invalid email address.; \
      password: Value length must be at least 8 (got 5).; \
      nickname: Value length must be at least 2 (got 1).; \
-     tags[1]: Value does not match pattern [a-z]+.; \
+     tags[1]: Value does not match pattern ^[a-z]+$.; \
      address.city: Value is required.; \
      (form): Passwords must match."
   );
@@ -748,7 +749,7 @@ fn fieldset_reports_structured_paths() {
   let json = serde_json::to_value(&err).unwrap();
   assert_eq!(
     json[3],
-    json!({"path": "tags[1]", "code": "pattern_mismatch", "params": {"pattern": "[a-z]+"}})
+    json!({"path": "tags[1]", "code": "pattern_mismatch", "params": {"pattern": "^[a-z]+$"}})
   );
   assert_eq!(
     json[5],
@@ -759,7 +760,7 @@ fn fieldset_reports_structured_paths() {
   assert_eq!(rendered[3]["path"], "tags[1]");
   assert_eq!(
     rendered[3]["message"],
-    "Value does not match pattern [a-z]+."
+    "Value does not match pattern ^[a-z]+$."
   );
 }
 
@@ -776,7 +777,7 @@ fn string_rules_emit_html_attributes() {
   let username = StrField::new("username").rule(
     Rule::from(StrCheck::MinLength(3))
       .and(StrCheck::MaxLength(20))
-      .and(Rule::from(StrCheck::pattern("[a-z0-9_]+").unwrap()).with_message("Lowercase only.")),
+      .and(Rule::from(StrCheck::pattern("^[a-z0-9_]+$").unwrap()).with_message("Lowercase only.")),
   );
   assert_eq!(
     username.html_attributes(),
@@ -784,8 +785,13 @@ fn string_rules_emit_html_attributes() {
       ("required", ""),
       ("minlength", "3"),
       ("maxlength", "20"),
-      ("pattern", "[a-z0-9_]+"),
+      ("pattern", r"[\s\S]*(?:^[a-z0-9_]+$)[\s\S]*"),
     ])
+  );
+
+  assert_eq!(
+    Rule::from(StrCheck::ExactLength(6)).html_attributes(),
+    attrs(&[("minlength", "6"), ("maxlength", "6")])
   );
 
   let email = StrField::new("email")
@@ -803,19 +809,23 @@ fn not_blank_is_a_pattern_attribute() {
     attrs(&[("required", ""), ("pattern", r"[\s\S]*\S[\s\S]*")])
   );
 
-  let both = Rule::from(StrCheck::NotBlank).and(StrCheck::pattern("[a-z ]+").unwrap());
+  let both = Rule::from(StrCheck::NotBlank).and(StrCheck::pattern("^[a-z ]+$").unwrap());
   assert_eq!(
     both.html_attributes(),
-    attrs(&[("pattern", r"(?=(?:[\s\S]*\S[\s\S]*)$)(?:[a-z ]+)")])
+    attrs(&[(
+      "pattern",
+      r"(?=(?:[\s\S]*\S[\s\S]*)$)(?:[\s\S]*(?:^[a-z ]+$)[\s\S]*)"
+    )])
   );
 }
 
 #[test]
 fn numeric_rules_emit_html_attributes() {
-  let quantity = Rule::from(NumCheck::Step { min: 1, step: 2 }).and(NumCheck::Max(99));
+  let quantity =
+    Rule::from(NumCheck::Range { min: 1, max: 99 }).and(NumCheck::Step { min: 1, step: 2 });
   assert_eq!(
     quantity.html_attributes(),
-    attrs(&[("min", "1"), ("step", "2"), ("max", "99")])
+    attrs(&[("min", "1"), ("max", "99"), ("step", "2")])
   );
 
   // Two different lower bounds cannot both be `min`; `step` counts from
@@ -834,7 +844,7 @@ fn conditional_rules_go_to_javascript_as_json() {
         Rule::from(StrCheck::Email(Default::default())).or(StrCheck::Hostname(Default::default())),
       )
       .and(Rule::from(StrCheck::Equals("admin".into())).not())
-      .and(Rule::from(StrCheck::MinLength(6)).when(StrCheck::pattern(".*@.*").unwrap())),
+      .and(Rule::from(StrCheck::MinLength(6)).when(StrCheck::pattern("@").unwrap())),
   );
 
   assert_eq!(contact.html_attributes(), attrs(&[("maxlength", "254")]));
@@ -853,7 +863,7 @@ fn conditional_rules_go_to_javascript_as_json() {
   assert_eq!(
     parts[3],
     json!({"type": "when", "config": {
-      "condition": {"type": "pattern", "config": ".*@.*"},
+      "condition": {"type": "pattern", "config": "@"},
       "then_rule": {"type": "min_length", "config": 6}
     }})
   );
