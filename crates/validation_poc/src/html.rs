@@ -1,70 +1,67 @@
-//! HTML constraint attributes for the part of a constraint tree a browser can enforce.
+//! HTML constraint attributes for the part of a rule tree a browser can enforce.
 //!
 //! The attributes are for pages without JavaScript. They never make the
 //! browser stricter than the server: what HTML cannot express exactly is
-//! left out. Where JavaScript runs, send it the whole tree instead: `Constraints`
+//! left out. Where JavaScript runs, send it the whole tree instead: `Rules`
 //! and `Field` serialize to JSON, `Any`, `Not` and `When` included.
 
-use crate::constraints::Constraints;
 use crate::field::{Field, Presence};
-use crate::number::{NumConstraint, Number};
-use crate::string::StrConstraint;
+use crate::number::{NumRule, Number};
+use crate::rules::Rules;
+use crate::string::StrRule;
 
 /// An attribute name and value. A boolean attribute has an empty value.
 pub type Attribute = (&'static str, String);
 
 /// A leaf that may have HTML constraint attributes.
 pub trait ToHtmlAttributes {
-  /// Pushes this constraint's attributes, if HTML has an exact equivalent.
+  /// Pushes this rule's attributes, if HTML has an exact equivalent.
   fn html_attributes(&self, out: &mut Vec<Attribute>);
 }
 
 /// Matches any value with at least one non-whitespace character.
 const NOT_BLANK_PATTERN: &str = r"[\s\S]*\S[\s\S]*";
 
-impl ToHtmlAttributes for StrConstraint {
+impl ToHtmlAttributes for StrRule {
   fn html_attributes(&self, out: &mut Vec<Attribute>) {
     match self {
       // `required` alone accepts whitespace-only input, so blankness is a
       // pattern. Browsers skip `pattern` on an empty value; whether empty
       // is allowed is the field's presence.
-      StrConstraint::NotBlank => out.push(("pattern", NOT_BLANK_PATTERN.to_owned())),
-      StrConstraint::MinLength(n) => out.push(("minlength", n.to_string())),
-      StrConstraint::MaxLength(n) => out.push(("maxlength", n.to_string())),
-      StrConstraint::ExactLength(n) => {
+      StrRule::NotBlank => out.push(("pattern", NOT_BLANK_PATTERN.to_owned())),
+      StrRule::MinLength(n) => out.push(("minlength", n.to_string())),
+      StrRule::MaxLength(n) => out.push(("maxlength", n.to_string())),
+      StrRule::ExactLength(n) => {
         out.push(("minlength", n.to_string()));
         out.push(("maxlength", n.to_string()));
       }
-      StrConstraint::Pattern(pattern) => out.push(("pattern", pattern.to_html_pattern())),
-      StrConstraint::Email(_) => out.push(("type", "email".to_owned())),
-      StrConstraint::Equals(_)
-      | StrConstraint::OneOf(_)
-      | StrConstraint::Hostname(_)
-      | StrConstraint::Named(_) => {}
+      StrRule::Pattern(pattern) => out.push(("pattern", pattern.to_html_pattern())),
+      StrRule::Email(_) => out.push(("type", "email".to_owned())),
+      StrRule::Equals(_) | StrRule::OneOf(_) | StrRule::Hostname(_) | StrRule::Named(_) => {}
     }
   }
 }
 
-impl<N: Number> ToHtmlAttributes for NumConstraint<N> {
+impl<N: Number> ToHtmlAttributes for NumRule<N> {
   fn html_attributes(&self, out: &mut Vec<Attribute>) {
     match self {
-      NumConstraint::Min(n) => out.push(("min", n.to_string())),
-      NumConstraint::Max(n) => out.push(("max", n.to_string())),
-      NumConstraint::Range { min, max } => {
+      NumRule::Min(n) => out.push(("min", n.to_string())),
+      NumRule::Max(n) => out.push(("max", n.to_string())),
+      NumRule::Range { min, max } => {
         out.push(("min", min.to_string()));
         out.push(("max", max.to_string()));
       }
-      NumConstraint::Step { min, step } => {
+      NumRule::Step { min, step } => {
         out.push(("min", min.to_string()));
         out.push(("step", step.to_string()));
       }
-      NumConstraint::Equals(_) | NumConstraint::OneOf(_) => {}
+      NumRule::Equals(_) | NumRule::OneOf(_) => {}
     }
   }
 }
 
-impl<L: ToHtmlAttributes> Constraints<L> {
-  /// The attributes for the constraints that always apply: leaves reached
+impl<L: ToHtmlAttributes> Rules<L> {
+  /// The attributes for the rules that always apply: leaves reached
   /// through `All` and `WithMessage`. `Any`, `Not` and `When` emit nothing.
   pub fn html_attributes(&self) -> Vec<Attribute> {
     let mut raw = Vec::new();
@@ -74,12 +71,10 @@ impl<L: ToHtmlAttributes> Constraints<L> {
 
   fn collect_attributes(&self, out: &mut Vec<Attribute>) {
     match self {
-      Constraints::Leaf(leaf) => leaf.html_attributes(out),
-      Constraints::All(constraints) => constraints
-        .iter()
-        .for_each(|constraints| constraints.collect_attributes(out)),
-      Constraints::WithMessage { constraints, .. } => constraints.collect_attributes(out),
-      Constraints::Any(_) | Constraints::Not(_) | Constraints::When { .. } => {}
+      Rules::Rule(leaf) => leaf.html_attributes(out),
+      Rules::All(rules) => rules.iter().for_each(|rules| rules.collect_attributes(out)),
+      Rules::WithMessage { rules, .. } => rules.collect_attributes(out),
+      Rules::Any(_) | Rules::Not(_) | Rules::When { .. } => {}
     }
   }
 }
@@ -113,14 +108,14 @@ fn merge(raw: Vec<Attribute>) -> Vec<Attribute> {
 }
 
 impl<T: ?Sized, L: ToHtmlAttributes> Field<T, L> {
-  /// `required` when the field is, then the constraints' attributes.
+  /// `required` when the field is, then the rules' attributes.
   pub fn html_attributes(&self) -> Vec<Attribute> {
     let mut out = Vec::new();
     if self.presence == Presence::Required {
       out.push(("required", String::new()));
     }
-    if let Some(constraints) = &self.constraints {
-      out.extend(constraints.html_attributes());
+    if let Some(ruleset) = &self.rules {
+      out.extend(ruleset.rules.html_attributes());
     }
     out
   }

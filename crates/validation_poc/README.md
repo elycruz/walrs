@@ -13,22 +13,43 @@ committing to a rewrite.
 
 | Design point | Where | What it shows |
 |---|---|---|
-| D1 leaf-typed constraint tree | `src/constraints.rs`, `src/string.rs`, `src/number.rs` | `Constraints<L>` with one traversal; `StrConstraint`, `NumConstraint<N>` leaves; a leaf on the wrong value type does not compile |
-| D2 constraints are their own wire format | `src/string.rs`, `src/number.rs` | `StrConstraint` and `NumConstraint<N>` serialize and deserialize directly; a bad regex is a parse error; `bind()` attaches named constraints and rejects unknown names, non-finite numbers, inverted ranges and non-positive steps |
-| D3 presence on the field | `src/field.rs` | `Presence::{Required, Optional}`; constraints only see present values |
-| D4 one validation trait | `src/constraints.rs` | `Constraint::validate(&value) -> Result<(), Violation>`; implemented by leaves and by `Constraints`, so a bare leaf validates without wrapping; a constraint tree stops at its first failure, a fieldset reports one violation per failing value |
-| D5 async as a separate type | `src/field.rs` | `AsyncConstraint`, run by `Field::validate_async` after the sync constraints pass |
+| D1 leaf-typed rule tree | `src/rules.rs`, `src/string.rs`, `src/number.rs` | `Rules<L>` with one traversal; `Rules::Rule(L)` holds a single rule; `StrRule`, `NumRule<N>` leaves; a leaf on the wrong value type does not compile |
+| D2 rules are their own wire format | `src/string.rs`, `src/number.rs` | `StrRule` and `NumRule<N>` serialize and deserialize directly; a bad regex is a parse error; `bind()` attaches named rules and rejects unknown names, non-finite numbers, inverted ranges and non-positive steps |
+| D3 presence on the field | `src/field.rs` | `Presence::{Required, Optional}`; rules only see present values |
+| D4 one validation trait | `src/rules.rs` | `Validate::validate(&value) -> Result<(), Violation>`; implemented by leaves and by `Rules`, so a bare leaf validates without wrapping; a rule tree by itself reports its first failure |
+| First or all violations | `src/rules.rs`, `src/field.rs` | `Ruleset::new(rules, stop_on_first)` fixes the choice at construction; `Ruleset::validate` and `Field::validate` return `Violations` |
+| D5 async as a separate type | `src/field.rs` | `AsyncValidate`, run by `Field::validate_async` after the sync rules pass |
 | D6 data-carrying violations | `src/violation.rs` | `ViolationCode` + params, `Messages` catalogue, message keys, `rendered()`, `Path` / `FieldViolations` |
 | D7 filters and parsing | `src/filter.rs` | `StrFilter` (borrows when unchanged), `Parse` with a different output type |
-| Browser constraints | `src/html.rs`, `src/field.rs` | `html_attributes()` for pages without JavaScript; `Field` serializes to `{name, required, constraints}` for pages with it |
+| Browser constraints | `src/html.rs`, `src/field.rs` | `html_attributes()` for pages without JavaScript; `Field` serializes to `{name, required, rules, stop_on_first}` for pages with it |
 | D8 field and fieldset | `src/field.rs`, `tests/poc.rs` | `Field`, `Validated<T>`, and a hand-written `Fieldset` with nested, indexed and form-level paths |
 
 ```rust
-use walrs_validation_poc::{Constraints, StrConstraint, Constraint};
+use walrs_validation_poc::{DEFAULT_STOP_ON_FIRST, Rules, Ruleset, StrRule, Validate};
 
-let constraints = Constraints::from(StrConstraint::MinLength(3)).and(StrConstraint::MaxLength(20));
-assert!(constraints.validate("hello").is_ok());
+let rules = Rules::from(StrRule::MinLength(8)).and(StrRule::MaxLength(21));
+assert!(rules.validate("correct horse").is_ok());
+
+// Every violation, or only the first: decided when the ruleset is built.
+let ruleset = Ruleset::new(rules, DEFAULT_STOP_ON_FIRST);
+assert!(ruleset.validate("short").is_err());
 ```
+
+## First or all violations
+
+`Rules<L>` is the tree and stays plain data. `Ruleset<L>` pairs a tree with
+`stop_on_first`, so the choice is made where the rules are defined and no
+call site passes a context:
+
+- `Ruleset::new(rules, true)` reports the first violation;
+  `Ruleset::new(rules, false)` reports every one, as a `Violations` list.
+- `DEFAULT_STOP_ON_FIRST` is `false`. `Field::rules(..)` takes a bare rule, a
+  tree or a `Ruleset`; the first two get the default.
+- The option is on the wire: a `Ruleset` is `{"rules": .., "stop_on_first": ..}`
+  and a `Field` carries `stop_on_first` next to `rules`, so a JavaScript
+  validator can follow it.
+- A field's async rules follow its ruleset's option too.
+- `Rules::validate` (the `Validate` trait) always returns the first violation.
 
 `tests/poc.rs` pins the behaviours the review found broken in
 `walrs_validation`, each labelled with its finding ID.
@@ -43,14 +64,14 @@ arguments (numbers stay numbers, so plural rules work), and the locale is an
 argument to `render`. `errors.rendered(&catalogue, locale)` serializes with
 the text filled in.
 
-- `Constraints::with_message("...")` sets literal text; `with_message_key("...")`
+- `Rules::with_message("...")` sets literal text; `with_message_key("...")`
   points at an entry in the app's catalogue, so an override can be translated.
-- `ViolationCode::Custom("name_taken")` gives each custom constraint its own id.
+- `ViolationCode::Custom("name_taken")` gives each custom rule its own id.
 - `Display` and the `English` catalogue are the fallback.
 
 ## Browser constraints
 
-**Requirement:** the constraints must be usable with the browser's Constraint
+**Requirement:** the rules must be usable with the browser's Constraint
 Validation API: as HTML attributes where there is no JavaScript, and as data
 for a JavaScript validator that reports through `setCustomValidity` where
 there is. Violation codes mirror the `ValidityState` flags, including
@@ -60,18 +81,18 @@ server errors.
 | Check | HTML attribute | `ValidityState` flag / code |
 |---|---|---|
 | `Presence::Required` | `required` | `valueMissing` / `value_missing` |
-| `StrConstraint::MinLength` | `minlength` | `tooShort` / `too_short` |
-| `StrConstraint::MaxLength` | `maxlength` | `tooLong` / `too_long` |
-| `StrConstraint::ExactLength` | `minlength` and `maxlength` | `tooShort`, `tooLong` / `too_short`, `too_long` |
-| `StrConstraint::Pattern` | `pattern`, converted by `Pattern::to_html_pattern()` | `patternMismatch` / `pattern_mismatch` |
-| `StrConstraint::NotBlank` | `pattern="[\s\S]*\S[\s\S]*"` | `patternMismatch` in the browser, `value_missing` from the server |
-| `StrConstraint::Email` | `type="email"` | `typeMismatch` / `type_mismatch` with `type: "email"` |
-| `NumConstraint::Min` | `min` | `rangeUnderflow` / `range_underflow` |
-| `NumConstraint::Max` | `max` | `rangeOverflow` / `range_overflow` |
-| `NumConstraint::Range` | `min` and `max` | `rangeUnderflow`, `rangeOverflow` |
-| `NumConstraint::Step { min, step }` | `min` and `step` | `stepMismatch` / `step_mismatch` |
+| `StrRule::MinLength` | `minlength` | `tooShort` / `too_short` |
+| `StrRule::MaxLength` | `maxlength` | `tooLong` / `too_long` |
+| `StrRule::ExactLength` | `minlength` and `maxlength` | `tooShort`, `tooLong` / `too_short`, `too_long` |
+| `StrRule::Pattern` | `pattern`, converted by `Pattern::to_html_pattern()` | `patternMismatch` / `pattern_mismatch` |
+| `StrRule::NotBlank` | `pattern="[\s\S]*\S[\s\S]*"` | `patternMismatch` in the browser, `value_missing` from the server |
+| `StrRule::Email` | `type="email"` | `typeMismatch` / `type_mismatch` with `type: "email"` |
+| `NumRule::Min` | `min` | `rangeUnderflow` / `range_underflow` |
+| `NumRule::Max` | `max` | `rangeOverflow` / `range_overflow` |
+| `NumRule::Range` | `min` and `max` | `rangeUnderflow`, `rangeOverflow` |
+| `NumRule::Step { min, step }` | `min` and `step` | `stepMismatch` / `step_mismatch` |
 | `FromStrParse` failure | none (the browser does this for `type="number"`) | `badInput` / `bad_input` |
-| `Equals`, `OneOf`, `Hostname`, named constraints | none | JavaScript only |
+| `Equals`, `OneOf`, `Hostname`, named rules | none | JavaScript only |
 | `Any`, `Not`, `When` | none | JavaScript only |
 
 Decisions that follow from the requirement:
@@ -87,12 +108,12 @@ Decisions that follow from the requirement:
 - Attributes are never stricter than the server. What HTML cannot express
   exactly is left out; two patterns are folded into one with a lookahead.
 - `serde_json::to_string(&field)` is what JavaScript gets. It holds the whole
-  constraints, so a client validator does not need the attributes.
+  rules, so a client validator does not need the attributes.
 
 Still to do for this requirement:
 
-- The JavaScript validator that walks the JSON constraints and calls
-  `setCustomValidity` is not written. Named constraints would map to functions
+- The JavaScript validator that walks the JSON rules and calls
+  `setCustomValidity` is not written. Named rules would map to functions
   registered under the same name on the client.
 - `TypeMismatch` is only produced for email so far; URL is not ported.
 - Known differences: HTML counts length in UTF-16 units and this crate in
@@ -102,7 +123,7 @@ Still to do for this requirement:
 
 - The derive (`#[derive(Fieldset)]`); the fieldset in the tests is written by
   hand, in the shape a derive would generate.
-- Date, URL, URI and IP constraints; collection-length constraints and an "each item"
+- Date, URL, URI and IP rules; collection-length rules and an "each item"
   combinator.
 - Benchmarks, fuzz targets, and any migration of the existing crates.
 
@@ -110,13 +131,13 @@ Still to do for this requirement:
 
 **Went well**
 
-- The traversal is about 40 lines and is the only one. String, numeric and a
+- The traversal is about 60 lines and is the only one. String, numeric and a
   user-defined leaf all go through it.
-- Making a `When` condition an ordinary constraint tree removed the separate `Condition`
+- Making a `When` condition an ordinary rule tree removed the separate `Condition`
   type and its second evaluation path.
-- Every constraint tree serializes, including `with_message` and `when`, in
+- Every rule tree serializes, including `with_message` and `when`, in
   `snake_case`, with defaulted option fields. Folding the spec type into
-  `StrConstraint` left one type per value kind.
+  `StrRule` left one type per value kind.
 - `Step` needed no special care to be safe once it lived behind a `Number`
   trait with one method per numeric family.
 - Structured paths made nested, indexed and form-level violations fall out of
@@ -124,29 +145,30 @@ Still to do for this requirement:
 
 **Costs and rough edges**
 
-- The first leaf in a chain needs `Constraints::from(..)`; later ones take
-  `impl Into<Constraints<L>>`. `Rule::<str>::MinLength(3).and(Rule::MaxLength(20))` in `walrs_validation`
-  becomes `Constraints::from(StrConstraint::MinLength(3)).and(StrConstraint::MaxLength(20))`.
-- Field types carry two parameters (`Field<str, StrConstraint>`); an alias per
+- The first leaf in a chain needs `Rules::from(..)`; later ones take
+  `impl Into<Rules<L>>`. `Rule::<str>::MinLength(3).and(Rule::MaxLength(20))` in `walrs_validation`
+  becomes `Rules::from(StrRule::MinLength(3)).and(StrRule::MaxLength(20))`.
+- Field types carry two parameters (`Field<str, StrRule>`); an alias per
   value kind is needed to keep signatures readable.
 - A mistyped leaf name in JSON gets serde's generic
-  "data did not match any variant of untagged enum Constraints", because the leaf is
+  "data did not match any variant of untagged enum Rules", because the leaf is
   an untagged variant. A hand-written `Deserialize` would be needed for a good
   message.
 - `#[serde(default)]` inside the generic enum made the derive demand
   `L: Default`; it needed an explicit `serde(bound)`.
-- One tree cannot mix leaf kinds. String constraints that also want a
-  user-defined leaf have to use `StrConstraint::custom` or a wrapper enum.
-- A deserialized named constraint has no function until `bind`. Run unbound, it
-  reports `UnboundConstraint`, and `Not` and `When` pass that on instead of
+- One tree cannot mix leaf kinds. String rules that also want a
+  user-defined leaf have to use `StrRule::custom` or a wrapper enum.
+- A deserialized named rule has no function until `bind`. Run unbound, it
+  reports `UnboundRule`, and `Not` and `When` pass that on instead of
   treating it as a failed condition; inside an `Any`, another alternative can
-  still pass. "Every constraint is runnable" is no longer a type-level guarantee.
+  still pass. "Every rule is runnable" is no longer a type-level guarantee.
 - Rules on collection items are a loop in the fieldset, not a combinator.
-- A value's constraints report only their first failure, so a form cannot show every
-  problem with one field at once. There is no per-call context either: the name `Rule` is
-  reserved for a future `Rule<T, Context>` that carries runtime state (a
-  clock for date constraints, request state for a custom constraint), and
-  nothing by that name exists in this crate yet.
+- `Ruleset::new` takes a `Rules<L>`, not `impl Into<Rules<L>>`: with the
+  blanket `From<L> for Rules<L>` the leaf type could not be inferred. A lone
+  rule is `Ruleset::new(StrRule::NotBlank.into(), ..)`.
+- `stop_on_first` is fixed per ruleset; one ruleset cannot report all
+  violations for one caller and the first for another. There is no per-call
+  context either (a clock for date rules, request state for a custom rule).
 
 **Assessment**
 

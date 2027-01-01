@@ -29,13 +29,13 @@ pub enum ViolationCode {
   InvalidHostname,
   /// A NaN where a number was needed.
   NotANumber,
-  /// The constraints inside a `Not` passed.
+  /// The rules inside a `Not` passed.
   NegationFailed,
   /// An `Any` had no alternatives.
   NoAlternatives,
-  /// A named constraint was run before `bind` attached its function.
-  UnboundConstraint,
-  /// A custom constraint failed; the key identifies which one.
+  /// A named rule was run before `bind` attached its function.
+  UnboundRule,
+  /// A custom rule failed; the key identifies which one.
   Custom(&'static str),
 }
 
@@ -59,7 +59,7 @@ impl ViolationCode {
       Self::NotANumber => "not_a_number",
       Self::NegationFailed => "negation_failed",
       Self::NoAlternatives => "no_alternatives",
-      Self::UnboundConstraint => "unbound_constraint",
+      Self::UnboundRule => "unbound_rule",
       Self::Custom(key) => key,
     }
   }
@@ -114,7 +114,7 @@ impl From<&str> for Param {
   }
 }
 
-/// A single failed constraint.
+/// A single failed rule.
 #[must_use]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Violation {
@@ -240,7 +240,7 @@ impl fmt::Display for Violation {
 
 impl std::error::Error for Violation {}
 
-/// A violation, or a fieldset's violations, paired with a catalogue. Serializes like
+/// A violation, or a list of them, paired with a catalogue. Serializes like
 /// the wrapped value, with every `message` rendered for the locale.
 pub struct Rendered<'a, T: ?Sized, M: ?Sized> {
   inner: &'a T,
@@ -273,6 +273,17 @@ impl<M: Messages + ?Sized> Serialize for Rendered<'_, FieldViolation, M> {
       &self.inner.violation,
       Some(&text),
       serializer,
+    )
+  }
+}
+
+impl<M: Messages + ?Sized> Serialize for Rendered<'_, Violations, M> {
+  fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.collect_seq(
+      self
+        .inner
+        .iter()
+        .map(|v| Rendered::new(v, self.messages, self.locale)),
     )
   }
 }
@@ -334,13 +345,105 @@ impl Messages for English {
       ViolationCode::BadInput => "Value could not be read.".into(),
       ViolationCode::InvalidHostname => "Invalid hostname.".into(),
       ViolationCode::NotANumber => "Value is not a valid number.".into(),
-      ViolationCode::NegationFailed => "Value must not satisfy the negated constraints.".into(),
+      ViolationCode::NegationFailed => "Value must not satisfy the negated rules.".into(),
       ViolationCode::NoAlternatives => "No alternative is available.".into(),
-      ViolationCode::UnboundConstraint => format!("Check `{}` is not available.", p("name")),
+      ViolationCode::UnboundRule => format!("Check `{}` is not available.", p("name")),
       ViolationCode::Custom(_) => "Value is invalid.".into(),
     }
   }
 }
+
+/// The violations of one value. Never empty when returned as an `Err`.
+#[must_use]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct Violations(Vec<Violation>);
+
+impl Violations {
+  pub fn new() -> Self {
+    Self::default()
+  }
+
+  pub fn push(&mut self, violation: Violation) {
+    self.0.push(violation);
+  }
+
+  pub fn is_empty(&self) -> bool {
+    self.0.is_empty()
+  }
+
+  pub fn len(&self) -> usize {
+    self.0.len()
+  }
+
+  pub fn iter(&self) -> std::slice::Iter<'_, Violation> {
+    self.0.iter()
+  }
+
+  pub fn first(&self) -> Option<&Violation> {
+    self.0.first()
+  }
+
+  pub(crate) fn iter_mut(&mut self) -> std::slice::IterMut<'_, Violation> {
+    self.0.iter_mut()
+  }
+
+  pub(crate) fn append(&mut self, other: &mut Violations) {
+    self.0.append(&mut other.0);
+  }
+
+  /// These violations with their text rendered by `messages`.
+  pub fn rendered<'a, M: Messages + ?Sized>(
+    &'a self,
+    messages: &'a M,
+    locale: Option<&'a str>,
+  ) -> Rendered<'a, Self, M> {
+    Rendered::new(self, messages, locale)
+  }
+
+  /// `Ok(())` when empty, otherwise `Err(self)`.
+  pub fn into_result(self) -> Result<(), Violations> {
+    if self.0.is_empty() { Ok(()) } else { Err(self) }
+  }
+}
+
+impl From<Violation> for Violations {
+  fn from(violation: Violation) -> Self {
+    Self(vec![violation])
+  }
+}
+
+impl IntoIterator for Violations {
+  type Item = Violation;
+  type IntoIter = std::vec::IntoIter<Violation>;
+
+  fn into_iter(self) -> Self::IntoIter {
+    self.0.into_iter()
+  }
+}
+
+impl<'a> IntoIterator for &'a Violations {
+  type Item = &'a Violation;
+  type IntoIter = std::slice::Iter<'a, Violation>;
+
+  fn into_iter(self) -> Self::IntoIter {
+    self.0.iter()
+  }
+}
+
+impl fmt::Display for Violations {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    for (i, v) in self.0.iter().enumerate() {
+      if i > 0 {
+        f.write_str("; ")?;
+      }
+      write!(f, "{v}")?;
+    }
+    Ok(())
+  }
+}
+
+impl std::error::Error for Violations {}
 
 // ---------------------------------------------------------------------------
 // Field-level violations with structured paths
@@ -420,8 +523,7 @@ impl Serialize for FieldViolation {
   }
 }
 
-/// All violations of a fieldset, as a flat list: at most one per value,
-/// since a constraint tree stops at its first failure.
+/// All violations of a fieldset, as a flat list.
 #[must_use]
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(transparent)]
@@ -450,11 +552,13 @@ impl FieldViolations {
   }
 
   /// Records the outcome of validating one field. Returns `true` if it failed.
-  pub fn record(&mut self, path: Path, result: Result<(), Violation>) -> bool {
+  pub fn record(&mut self, path: Path, result: Result<(), Violations>) -> bool {
     match result {
       Ok(()) => false,
-      Err(violation) => {
-        self.push(path, violation);
+      Err(violations) => {
+        for violation in violations {
+          self.push(path.clone(), violation);
+        }
         true
       }
     }

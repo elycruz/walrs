@@ -1,7 +1,7 @@
-//! String leaves (D1, D2). One type, `StrConstraint`, is both the wire format and
+//! String leaves (D1, D2). One type, `StrRule`, is both the wire format and
 //! the thing that runs.
 
-use crate::constraints::{Constraint, Constraints};
+use crate::rules::{Rules, Validate};
 use crate::violation::{Param, Violation, ViolationCode};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::HashMap;
@@ -13,7 +13,7 @@ use std::sync::Arc;
 // Options
 // ---------------------------------------------------------------------------
 
-/// Options for hostname constraints. Every field has a default, so config may
+/// Options for hostname rules. Every field has a default, so config may
 /// give any subset.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -39,7 +39,7 @@ impl Default for HostnameOptions {
   }
 }
 
-/// Options for email constraints.
+/// Options for email rules.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EmailOptions {
@@ -59,14 +59,14 @@ impl Default for EmailOptions {
 }
 
 // ---------------------------------------------------------------------------
-// Configuration errors, patterns and named constraints
+// Configuration errors, patterns and named rules
 // ---------------------------------------------------------------------------
 
-/// A mistake in a constraint tree's configuration, reported by `Pattern::new` or `bind`.
+/// A mistake in a rule tree's configuration, reported by `Pattern::new` or `bind`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConfigError {
   InvalidPattern { pattern: String, error: String },
-  UnknownConstraint(String),
+  UnknownRule(String),
   InvertedRange { min: String, max: String },
   NonPositiveStep,
   InvalidNumber(&'static str),
@@ -76,7 +76,7 @@ impl fmt::Display for ConfigError {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
       Self::InvalidPattern { pattern, error } => write!(f, "invalid pattern `{pattern}`: {error}"),
-      Self::UnknownConstraint(name) => write!(f, "no constraint registered under `{name}`"),
+      Self::UnknownRule(name) => write!(f, "no rule registered under `{name}`"),
       Self::InvertedRange { min, max } => write!(f, "range min {min} is greater than max {max}"),
       Self::NonPositiveStep => f.write_str("step must be greater than zero"),
       Self::InvalidNumber(what) => write!(f, "{what} must be a finite number"),
@@ -162,16 +162,16 @@ impl<'de> Deserialize<'de> for Pattern {
   }
 }
 
-/// A shared custom constraint on strings.
-pub type DynStrConstraint = Arc<dyn Constraint<str> + Send + Sync>;
+/// A shared custom rule on strings.
+pub type DynStrRule = Arc<dyn Validate<str> + Send + Sync>;
 
-/// A custom constraint, identified by name. Serializes as the name. A
-/// deserialized one has no function until [`Constraints::bind`] attaches it; run
-/// before that, it reports [`ViolationCode::UnboundConstraint`].
+/// A custom rule, identified by name. Serializes as the name. A
+/// deserialized one has no function until [`Rules::bind`] attaches it; run
+/// before that, it reports [`ViolationCode::UnboundRule`].
 #[derive(Clone)]
 pub struct Named {
   name: String,
-  constraint: Option<DynStrConstraint>,
+  rule: Option<DynStrRule>,
 }
 
 impl Named {
@@ -180,7 +180,7 @@ impl Named {
   }
 
   pub fn is_bound(&self) -> bool {
-    self.constraint.is_some()
+    self.rule.is_some()
   }
 }
 
@@ -207,35 +207,33 @@ impl<'de> Deserialize<'de> for Named {
   fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
     Ok(Self {
       name: String::deserialize(deserializer)?,
-      constraint: None,
+      rule: None,
     })
   }
 }
 
-/// Named custom string constraints, for [`Constraints::bind`].
+/// Named custom string rules, for [`Rules::bind`].
 #[derive(Clone, Default)]
-pub struct StrRegistry(HashMap<String, DynStrConstraint>);
+pub struct StrRegistry(HashMap<String, DynStrRule>);
 
 impl StrRegistry {
   pub fn new() -> Self {
     Self::default()
   }
 
-  pub fn register<F>(&mut self, name: impl Into<String>, constraint: F) -> &mut Self
+  pub fn register<F>(&mut self, name: impl Into<String>, rule: F) -> &mut Self
   where
     F: Fn(&str) -> Result<(), Violation> + Send + Sync + 'static,
   {
-    self
-      .0
-      .insert(name.into(), Arc::new(FnConstraint(constraint)));
+    self.0.insert(name.into(), Arc::new(FnRule(rule)));
     self
   }
 }
 
-/// Adapts a closure to [`Constraint`].
-pub struct FnConstraint<F>(pub F);
+/// Adapts a closure to [`Validate`].
+pub struct FnRule<F>(pub F);
 
-impl<T: ?Sized, F: Fn(&T) -> Result<(), Violation>> Constraint<T> for FnConstraint<F> {
+impl<T: ?Sized, F: Fn(&T) -> Result<(), Violation>> Validate<T> for FnRule<F> {
   fn validate(&self, value: &T) -> Result<(), Violation> {
     (self.0)(value)
   }
@@ -245,10 +243,10 @@ impl<T: ?Sized, F: Fn(&T) -> Result<(), Violation>> Constraint<T> for FnConstrai
 // The leaf
 // ---------------------------------------------------------------------------
 
-/// A string constraint. Every variant serializes and deserializes.
+/// A string rule. Every variant serializes and deserializes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "config", rename_all = "snake_case")]
-pub enum StrConstraint {
+pub enum StrRule {
   /// Not empty and not whitespace-only.
   NotBlank,
   /// Lengths are in characters.
@@ -260,46 +258,46 @@ pub enum StrConstraint {
   OneOf(Vec<String>),
   Email(#[serde(default)] EmailOptions),
   Hostname(#[serde(default)] HostnameOptions),
-  /// A custom constraint, by name.
+  /// A custom rule, by name.
   Named(Named),
 }
 
-impl StrConstraint {
-  /// A pattern constraint; the regex is compiled here.
+impl StrRule {
+  /// A pattern rule; the regex is compiled here.
   pub fn pattern(source: &str) -> Result<Self, ConfigError> {
-    Pattern::new(source).map(StrConstraint::Pattern)
+    Pattern::new(source).map(StrRule::Pattern)
   }
 
-  /// A custom constraint from a closure. The name is what gets serialized.
-  pub fn custom<F>(name: impl Into<String>, constraint: F) -> Self
+  /// A custom rule from a closure. The name is what gets serialized.
+  pub fn custom<F>(name: impl Into<String>, rule: F) -> Self
   where
     F: Fn(&str) -> Result<(), Violation> + Send + Sync + 'static,
   {
-    StrConstraint::Named(Named {
+    StrRule::Named(Named {
       name: name.into(),
-      constraint: Some(Arc::new(FnConstraint(constraint))),
+      rule: Some(Arc::new(FnRule(rule))),
     })
   }
 
-  /// A custom constraint by name only, to be attached by [`Constraints::bind`].
+  /// A custom rule by name only, to be attached by [`Rules::bind`].
   pub fn named(name: impl Into<String>) -> Self {
-    StrConstraint::Named(Named {
+    StrRule::Named(Named {
       name: name.into(),
-      constraint: None,
+      rule: None,
     })
   }
 
   fn bind(&self, registry: &StrRegistry) -> Result<Self, ConfigError> {
     match self {
-      StrConstraint::Named(named) if !named.is_bound() => {
-        let constraint = registry
+      StrRule::Named(named) if !named.is_bound() => {
+        let rule = registry
           .0
           .get(&named.name)
           .cloned()
-          .ok_or_else(|| ConfigError::UnknownConstraint(named.name.clone()))?;
-        Ok(StrConstraint::Named(Named {
+          .ok_or_else(|| ConfigError::UnknownRule(named.name.clone()))?;
+        Ok(StrRule::Named(Named {
           name: named.name.clone(),
-          constraint: Some(constraint),
+          rule: Some(rule),
         }))
       }
       other => Ok(other.clone()),
@@ -307,8 +305,8 @@ impl StrConstraint {
   }
 }
 
-impl Constraints<StrConstraint> {
-  /// Attaches registry functions to named constraints that have none. An unknown
+impl Rules<StrRule> {
+  /// Attaches registry functions to named rules that have none. An unknown
   /// name is an error here, not at validation time.
   pub fn bind(&self, registry: &StrRegistry) -> Result<Self, ConfigError> {
     self.try_map(&mut |leaf| leaf.bind(registry))
@@ -327,7 +325,7 @@ fn too_long(max: usize, actual: usize) -> Violation {
     .with("actual", actual)
 }
 
-impl Constraint<str> for StrConstraint {
+impl Validate<str> for StrRule {
   fn validate(&self, value: &str) -> Result<(), Violation> {
     match self {
       Self::NotBlank => {
@@ -399,20 +397,18 @@ impl Constraint<str> for StrConstraint {
           Err(Violation::new(ViolationCode::InvalidHostname))
         }
       }
-      Self::Named(named) => match &named.constraint {
-        Some(constraint) => constraint.validate(value),
-        None => {
-          Err(Violation::new(ViolationCode::UnboundConstraint).with("name", named.name.as_str()))
-        }
+      Self::Named(named) => match &named.rule {
+        Some(rule) => rule.validate(value),
+        None => Err(Violation::new(ViolationCode::UnboundRule).with("name", named.name.as_str())),
       },
     }
   }
 }
 
 // `String` fields validate through the same leaves.
-impl Constraint<String> for StrConstraint {
+impl Validate<String> for StrRule {
   fn validate(&self, value: &String) -> Result<(), Violation> {
-    Constraint::<str>::validate(self, value)
+    Validate::<str>::validate(self, value)
   }
 }
 

@@ -1,13 +1,13 @@
 //! Numeric leaves (D1). Plain data; `bind` verifies the configuration.
 
-use crate::constraints::{Constraint, Constraints};
+use crate::rules::{Rules, Validate};
 use crate::string::ConfigError;
 use crate::violation::{Param, Violation, ViolationCode};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::fmt::Display;
 
-/// A number that numeric constraints can work with.
+/// A number that numeric rules can work with.
 pub trait Number: Copy + PartialOrd + Display {
   fn to_param(self) -> Param;
   /// `false` for NaN and infinities; always `true` for integers.
@@ -62,10 +62,10 @@ macro_rules! impl_number_float {
 
 impl_number_float!(f32, f64);
 
-/// A numeric constraint.
+/// A numeric rule.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "config", rename_all = "snake_case")]
-pub enum NumConstraint<N> {
+pub enum NumRule<N> {
   Min(N),
   Max(N),
   Range {
@@ -83,7 +83,7 @@ pub enum NumConstraint<N> {
   OneOf(Vec<N>),
 }
 
-impl<N: Number> NumConstraint<N> {
+impl<N: Number> NumRule<N> {
   fn verify_config(&self) -> Result<(), ConfigError> {
     let finite = |n: N, what| {
       if n.is_finite_number() {
@@ -121,16 +121,16 @@ impl<N: Number> NumConstraint<N> {
   }
 }
 
-impl<N: Number> Constraints<NumConstraint<N>> {
+impl<N: Number> Rules<NumRule<N>> {
   /// Verifies every leaf's configuration: finite operands, `min <= max`,
   /// positive steps.
-  /// The numeric counterpart of `Constraints::<StrConstraint>::bind`.
+  /// The numeric counterpart of `Rules::<StrRule>::bind`.
   pub fn bind(&self) -> Result<Self, ConfigError> {
     self.try_map(&mut |leaf| leaf.verify_config().map(|()| leaf.clone()))
   }
 }
 
-impl<N: Number> Constraint<N> for NumConstraint<N> {
+impl<N: Number> Validate<N> for NumRule<N> {
   fn validate(&self, value: &N) -> Result<(), Violation> {
     let value = *value;
     let nan = || Violation::new(ViolationCode::NotANumber);
