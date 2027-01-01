@@ -222,7 +222,13 @@ impl<L> Rule<L> {
           }
           failures.append(&mut attempt);
         }
-        out.append(&mut failures);
+        if cx.stop_on_first {
+          if let Some(violation) = failures.into_iter().next() {
+            out.push(violation);
+          }
+        } else {
+          out.append(&mut failures);
+        }
       }
       Rule::Not(rule) => {
         if rule.passes(value, cx) {
