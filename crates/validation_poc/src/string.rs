@@ -1,7 +1,7 @@
-//! String leaves (D1, D2). One type, `StrCheck`, is both the wire format and
+//! String leaves (D1, D2). One type, `StrConstraint`, is both the wire format and
 //! the thing that runs.
 
-use crate::rule::{Rule, Validate};
+use crate::constraints::{Constraint, Constraints};
 use crate::violation::{Param, Violation, ViolationCode};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::HashMap;
@@ -13,7 +13,7 @@ use std::sync::Arc;
 // Options
 // ---------------------------------------------------------------------------
 
-/// Options for hostname checks. Every field has a default, so config may
+/// Options for hostname constraints. Every field has a default, so config may
 /// give any subset.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -39,7 +39,7 @@ impl Default for HostnameOptions {
   }
 }
 
-/// Options for email checks.
+/// Options for email constraints.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EmailOptions {
@@ -59,14 +59,14 @@ impl Default for EmailOptions {
 }
 
 // ---------------------------------------------------------------------------
-// Configuration errors, patterns and named checks
+// Configuration errors, patterns and named constraints
 // ---------------------------------------------------------------------------
 
-/// A mistake in a rule's configuration, reported by `Pattern::new` or `bind`.
+/// A mistake in a constraint tree's configuration, reported by `Pattern::new` or `bind`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConfigError {
   InvalidPattern { pattern: String, error: String },
-  UnknownCheck(String),
+  UnknownConstraint(String),
   InvertedRange { min: String, max: String },
   NonPositiveStep,
   InvalidNumber(&'static str),
@@ -76,7 +76,7 @@ impl fmt::Display for ConfigError {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
       Self::InvalidPattern { pattern, error } => write!(f, "invalid pattern `{pattern}`: {error}"),
-      Self::UnknownCheck(name) => write!(f, "no check registered under `{name}`"),
+      Self::UnknownConstraint(name) => write!(f, "no constraint registered under `{name}`"),
       Self::InvertedRange { min, max } => write!(f, "range min {min} is greater than max {max}"),
       Self::NonPositiveStep => f.write_str("step must be greater than zero"),
       Self::InvalidNumber(what) => write!(f, "{what} must be a finite number"),
@@ -101,7 +101,7 @@ impl std::error::Error for ConfigError {}
 ///   alternation) is the same, but `(?P<name>..)`, `(?x)` and other inline
 ///   flags, `\z`, `\A`, and POSIX classes such as `[[:alpha:]]` are not
 ///   JavaScript, and `\d`, `\w` and `\s` are Unicode-aware here and ASCII
-///   there. Nothing in this crate translates or checks that.
+///   there. Nothing in this crate translates or verifies that.
 #[derive(Clone)]
 pub struct Pattern {
   source: String,
@@ -162,16 +162,16 @@ impl<'de> Deserialize<'de> for Pattern {
   }
 }
 
-/// A shared custom check on strings.
-pub type DynStrCheck = Arc<dyn Validate<str> + Send + Sync>;
+/// A shared custom constraint on strings.
+pub type DynStrConstraint = Arc<dyn Constraint<str> + Send + Sync>;
 
-/// A custom check, identified by name. Serializes as the name. A
-/// deserialized one has no function until [`Rule::bind`] attaches it; run
-/// before that, it reports [`ViolationCode::UnboundCheck`].
+/// A custom constraint, identified by name. Serializes as the name. A
+/// deserialized one has no function until [`Constraints::bind`] attaches it; run
+/// before that, it reports [`ViolationCode::UnboundConstraint`].
 #[derive(Clone)]
 pub struct Named {
   name: String,
-  check: Option<DynStrCheck>,
+  constraint: Option<DynStrConstraint>,
 }
 
 impl Named {
@@ -180,7 +180,7 @@ impl Named {
   }
 
   pub fn is_bound(&self) -> bool {
-    self.check.is_some()
+    self.constraint.is_some()
   }
 }
 
@@ -207,33 +207,35 @@ impl<'de> Deserialize<'de> for Named {
   fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
     Ok(Self {
       name: String::deserialize(deserializer)?,
-      check: None,
+      constraint: None,
     })
   }
 }
 
-/// Named custom string checks, for [`Rule::bind`].
+/// Named custom string constraints, for [`Constraints::bind`].
 #[derive(Clone, Default)]
-pub struct StrRegistry(HashMap<String, DynStrCheck>);
+pub struct StrRegistry(HashMap<String, DynStrConstraint>);
 
 impl StrRegistry {
   pub fn new() -> Self {
     Self::default()
   }
 
-  pub fn register<F>(&mut self, name: impl Into<String>, check: F) -> &mut Self
+  pub fn register<F>(&mut self, name: impl Into<String>, constraint: F) -> &mut Self
   where
     F: Fn(&str) -> Result<(), Violation> + Send + Sync + 'static,
   {
-    self.0.insert(name.into(), Arc::new(FnCheck(check)));
+    self
+      .0
+      .insert(name.into(), Arc::new(FnConstraint(constraint)));
     self
   }
 }
 
-/// Adapts a closure to [`Validate`].
-pub struct FnCheck<F>(pub F);
+/// Adapts a closure to [`Constraint`].
+pub struct FnConstraint<F>(pub F);
 
-impl<T: ?Sized, F: Fn(&T) -> Result<(), Violation>> Validate<T> for FnCheck<F> {
+impl<T: ?Sized, F: Fn(&T) -> Result<(), Violation>> Constraint<T> for FnConstraint<F> {
   fn validate(&self, value: &T) -> Result<(), Violation> {
     (self.0)(value)
   }
@@ -243,10 +245,10 @@ impl<T: ?Sized, F: Fn(&T) -> Result<(), Violation>> Validate<T> for FnCheck<F> {
 // The leaf
 // ---------------------------------------------------------------------------
 
-/// A string check. Every variant serializes and deserializes.
+/// A string constraint. Every variant serializes and deserializes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "config", rename_all = "snake_case")]
-pub enum StrCheck {
+pub enum StrConstraint {
   /// Not empty and not whitespace-only.
   NotBlank,
   /// Lengths are in characters.
@@ -258,46 +260,46 @@ pub enum StrCheck {
   OneOf(Vec<String>),
   Email(#[serde(default)] EmailOptions),
   Hostname(#[serde(default)] HostnameOptions),
-  /// A custom check, by name.
+  /// A custom constraint, by name.
   Named(Named),
 }
 
-impl StrCheck {
-  /// A pattern check; the regex is compiled here.
+impl StrConstraint {
+  /// A pattern constraint; the regex is compiled here.
   pub fn pattern(source: &str) -> Result<Self, ConfigError> {
-    Pattern::new(source).map(StrCheck::Pattern)
+    Pattern::new(source).map(StrConstraint::Pattern)
   }
 
-  /// A custom check from a closure. The name is what gets serialized.
-  pub fn custom<F>(name: impl Into<String>, check: F) -> Self
+  /// A custom constraint from a closure. The name is what gets serialized.
+  pub fn custom<F>(name: impl Into<String>, constraint: F) -> Self
   where
     F: Fn(&str) -> Result<(), Violation> + Send + Sync + 'static,
   {
-    StrCheck::Named(Named {
+    StrConstraint::Named(Named {
       name: name.into(),
-      check: Some(Arc::new(FnCheck(check))),
+      constraint: Some(Arc::new(FnConstraint(constraint))),
     })
   }
 
-  /// A custom check by name only, to be attached by [`Rule::bind`].
+  /// A custom constraint by name only, to be attached by [`Constraints::bind`].
   pub fn named(name: impl Into<String>) -> Self {
-    StrCheck::Named(Named {
+    StrConstraint::Named(Named {
       name: name.into(),
-      check: None,
+      constraint: None,
     })
   }
 
   fn bind(&self, registry: &StrRegistry) -> Result<Self, ConfigError> {
     match self {
-      StrCheck::Named(named) if !named.is_bound() => {
-        let check = registry
+      StrConstraint::Named(named) if !named.is_bound() => {
+        let constraint = registry
           .0
           .get(&named.name)
           .cloned()
-          .ok_or_else(|| ConfigError::UnknownCheck(named.name.clone()))?;
-        Ok(StrCheck::Named(Named {
+          .ok_or_else(|| ConfigError::UnknownConstraint(named.name.clone()))?;
+        Ok(StrConstraint::Named(Named {
           name: named.name.clone(),
-          check: Some(check),
+          constraint: Some(constraint),
         }))
       }
       other => Ok(other.clone()),
@@ -305,8 +307,8 @@ impl StrCheck {
   }
 }
 
-impl Rule<StrCheck> {
-  /// Attaches registry functions to named checks that have none. An unknown
+impl Constraints<StrConstraint> {
+  /// Attaches registry functions to named constraints that have none. An unknown
   /// name is an error here, not at validation time.
   pub fn bind(&self, registry: &StrRegistry) -> Result<Self, ConfigError> {
     self.try_map(&mut |leaf| leaf.bind(registry))
@@ -325,7 +327,7 @@ fn too_long(max: usize, actual: usize) -> Violation {
     .with("actual", actual)
 }
 
-impl Validate<str> for StrCheck {
+impl Constraint<str> for StrConstraint {
   fn validate(&self, value: &str) -> Result<(), Violation> {
     match self {
       Self::NotBlank => {
@@ -397,18 +399,20 @@ impl Validate<str> for StrCheck {
           Err(Violation::new(ViolationCode::InvalidHostname))
         }
       }
-      Self::Named(named) => match &named.check {
-        Some(check) => check.validate(value),
-        None => Err(Violation::new(ViolationCode::UnboundCheck).with("name", named.name.as_str())),
+      Self::Named(named) => match &named.constraint {
+        Some(constraint) => constraint.validate(value),
+        None => {
+          Err(Violation::new(ViolationCode::UnboundConstraint).with("name", named.name.as_str()))
+        }
       },
     }
   }
 }
 
 // `String` fields validate through the same leaves.
-impl Validate<String> for StrCheck {
+impl Constraint<String> for StrConstraint {
   fn validate(&self, value: &String) -> Result<(), Violation> {
-    Validate::<str>::validate(self, value)
+    Constraint::<str>::validate(self, value)
   }
 }
 

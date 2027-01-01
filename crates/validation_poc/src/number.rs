@@ -1,13 +1,13 @@
-//! Numeric leaves (D1). Plain data; `bind` checks the configuration.
+//! Numeric leaves (D1). Plain data; `bind` verifies the configuration.
 
-use crate::rule::{Rule, Validate};
+use crate::constraints::{Constraint, Constraints};
 use crate::string::ConfigError;
 use crate::violation::{Param, Violation, ViolationCode};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::fmt::Display;
 
-/// A number that numeric checks can work with.
+/// A number that numeric constraints can work with.
 pub trait Number: Copy + PartialOrd + Display {
   fn to_param(self) -> Param;
   /// `false` for NaN and infinities; always `true` for integers.
@@ -62,10 +62,10 @@ macro_rules! impl_number_float {
 
 impl_number_float!(f32, f64);
 
-/// A numeric check.
+/// A numeric constraint.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "config", rename_all = "snake_case")]
-pub enum NumCheck<N> {
+pub enum NumConstraint<N> {
   Min(N),
   Max(N),
   Range {
@@ -83,8 +83,8 @@ pub enum NumCheck<N> {
   OneOf(Vec<N>),
 }
 
-impl<N: Number> NumCheck<N> {
-  fn check_config(&self) -> Result<(), ConfigError> {
+impl<N: Number> NumConstraint<N> {
+  fn verify_config(&self) -> Result<(), ConfigError> {
     let finite = |n: N, what| {
       if n.is_finite_number() {
         Ok(())
@@ -121,16 +121,16 @@ impl<N: Number> NumCheck<N> {
   }
 }
 
-impl<N: Number> Rule<NumCheck<N>> {
-  /// Checks every leaf's configuration: finite operands, `min <= max`,
+impl<N: Number> Constraints<NumConstraint<N>> {
+  /// Verifies every leaf's configuration: finite operands, `min <= max`,
   /// positive steps.
-  /// The numeric counterpart of `Rule::<StrCheck>::bind`.
+  /// The numeric counterpart of `Constraints::<StrConstraint>::bind`.
   pub fn bind(&self) -> Result<Self, ConfigError> {
-    self.try_map(&mut |leaf| leaf.check_config().map(|()| leaf.clone()))
+    self.try_map(&mut |leaf| leaf.verify_config().map(|()| leaf.clone()))
   }
 }
 
-impl<N: Number> Validate<N> for NumCheck<N> {
+impl<N: Number> Constraint<N> for NumConstraint<N> {
   fn validate(&self, value: &N) -> Result<(), Violation> {
     let value = *value;
     let nan = || Violation::new(ViolationCode::NotANumber);

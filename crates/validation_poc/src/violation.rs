@@ -29,13 +29,13 @@ pub enum ViolationCode {
   InvalidHostname,
   /// A NaN where a number was needed.
   NotANumber,
-  /// A `Not` rule's inner rule passed.
+  /// The constraints inside a `Not` passed.
   NegationFailed,
-  /// An `Any` rule had no alternatives.
+  /// An `Any` had no alternatives.
   NoAlternatives,
-  /// A named check was run before `bind` attached its function.
-  UnboundCheck,
-  /// A custom check failed; the key identifies which one.
+  /// A named constraint was run before `bind` attached its function.
+  UnboundConstraint,
+  /// A custom constraint failed; the key identifies which one.
   Custom(&'static str),
 }
 
@@ -59,7 +59,7 @@ impl ViolationCode {
       Self::NotANumber => "not_a_number",
       Self::NegationFailed => "negation_failed",
       Self::NoAlternatives => "no_alternatives",
-      Self::UnboundCheck => "unbound_check",
+      Self::UnboundConstraint => "unbound_constraint",
       Self::Custom(key) => key,
     }
   }
@@ -114,7 +114,7 @@ impl From<&str> for Param {
   }
 }
 
-/// A single failed check.
+/// A single failed constraint.
 #[must_use]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Violation {
@@ -334,9 +334,9 @@ impl Messages for English {
       ViolationCode::BadInput => "Value could not be read.".into(),
       ViolationCode::InvalidHostname => "Invalid hostname.".into(),
       ViolationCode::NotANumber => "Value is not a valid number.".into(),
-      ViolationCode::NegationFailed => "Value must not satisfy the negated rule.".into(),
-      ViolationCode::NoAlternatives => "No alternative rule is available.".into(),
-      ViolationCode::UnboundCheck => format!("Check `{}` is not available.", p("name")),
+      ViolationCode::NegationFailed => "Value must not satisfy the negated constraints.".into(),
+      ViolationCode::NoAlternatives => "No alternative is available.".into(),
+      ViolationCode::UnboundConstraint => format!("Check `{}` is not available.", p("name")),
       ViolationCode::Custom(_) => "Value is invalid.".into(),
     }
   }
@@ -421,7 +421,7 @@ impl Serialize for FieldViolation {
 }
 
 /// All violations of a fieldset, as a flat list: at most one per value,
-/// since a rule stops at its first failure.
+/// since a constraint tree stops at its first failure.
 #[must_use]
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(transparent)]

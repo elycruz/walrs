@@ -15,30 +15,34 @@ fn code(result: Result<(), Violation>) -> Option<ViolationCode> {
 
 #[test]
 fn all_stops_at_the_first_failure() {
-  let rule = Rule::from(StrCheck::MinLength(5)).and(StrCheck::Email(Default::default()));
+  let constraints =
+    Constraints::from(StrConstraint::MinLength(5)).and(StrConstraint::Email(Default::default()));
 
-  assert_eq!(code(rule.validate("a")), Some(ViolationCode::TooShort));
   assert_eq!(
-    code(rule.validate("abcdef")),
+    code(constraints.validate("a")),
+    Some(ViolationCode::TooShort)
+  );
+  assert_eq!(
+    code(constraints.validate("abcdef")),
     Some(ViolationCode::TypeMismatch)
   );
-  assert!(rule.validate("user@example.com").is_ok());
+  assert!(constraints.validate("user@example.com").is_ok());
 }
 
-/// One trait: a leaf validates by itself, and a rule is a tree of leaves.
+/// One trait: a leaf validates by itself, and a constraint tree is a tree of leaves.
 #[test]
 fn a_bare_leaf_validates() {
   assert_eq!(
-    code(StrCheck::MinLength(5).validate("a")),
+    code(StrConstraint::MinLength(5).validate("a")),
     Some(ViolationCode::TooShort)
   );
-  assert!(NumCheck::Max(10).validate(&3).is_ok());
+  assert!(NumConstraint::Max(10).validate(&3).is_ok());
 }
 
 #[test]
 fn any_not_when_compose() {
-  let email_or_host =
-    Rule::from(StrCheck::Email(Default::default())).or(StrCheck::Hostname(Default::default()));
+  let email_or_host = Constraints::from(StrConstraint::Email(Default::default()))
+    .or(StrConstraint::Hostname(Default::default()));
   assert!(email_or_host.validate("example.com").is_ok());
   // The first alternative's failure is the one reported.
   assert_eq!(
@@ -47,45 +51,56 @@ fn any_not_when_compose() {
   );
 
   // B7: an empty `Any` fails instead of passing.
-  let empty = Rule::<StrCheck>::Any(vec![]);
+  let empty = Constraints::<StrConstraint>::Any(vec![]);
   assert_eq!(
     code(empty.validate("x")),
     Some(ViolationCode::NoAlternatives)
   );
 
-  let not_admin = Rule::from(StrCheck::Equals("admin".into())).not();
+  let not_admin = Constraints::from(StrConstraint::Equals("admin".into())).not();
   assert!(not_admin.validate("alice").is_ok());
   assert_eq!(
     code(not_admin.validate("admin")),
     Some(ViolationCode::NegationFailed)
   );
 
-  // The condition is itself a rule, so there is no separate `Condition` type
+  // The condition is itself a constraint tree, so there is no separate `Condition` type
   // and no second evaluation path (C11).
-  let starts_with_a = StrCheck::pattern("^a").unwrap();
-  let rule = Rule::from(StrCheck::MinLength(5)).when_else(starts_with_a, StrCheck::MaxLength(2));
-  assert!(rule.validate("apple").is_ok());
-  assert_eq!(code(rule.validate("ab")), Some(ViolationCode::TooShort));
-  assert!(rule.validate("zz").is_ok());
-  assert_eq!(code(rule.validate("zzz")), Some(ViolationCode::TooLong));
+  let starts_with_a = StrConstraint::pattern("^a").unwrap();
+  let constraints = Constraints::from(StrConstraint::MinLength(5))
+    .when_else(starts_with_a, StrConstraint::MaxLength(2));
+  assert!(constraints.validate("apple").is_ok());
+  assert_eq!(
+    code(constraints.validate("ab")),
+    Some(ViolationCode::TooShort)
+  );
+  assert!(constraints.validate("zz").is_ok());
+  assert_eq!(
+    code(constraints.validate("zzz")),
+    Some(ViolationCode::TooLong)
+  );
 }
 
 #[test]
 fn numeric_rules_use_the_same_tree() {
-  let rule = Rule::from(NumCheck::Max(100)).and(NumCheck::Step { min: 0, step: 5 });
-  assert!(rule.validate(&50).is_ok());
+  let constraints =
+    Constraints::from(NumConstraint::Max(100)).and(NumConstraint::Step { min: 0, step: 5 });
+  assert!(constraints.validate(&50).is_ok());
   assert_eq!(
-    code(rule.validate(&-5)),
+    code(constraints.validate(&-5)),
     Some(ViolationCode::RangeUnderflow)
   );
-  assert_eq!(code(rule.validate(&7)), Some(ViolationCode::StepMismatch));
   assert_eq!(
-    code(rule.validate(&105)),
+    code(constraints.validate(&7)),
+    Some(ViolationCode::StepMismatch)
+  );
+  assert_eq!(
+    code(constraints.validate(&105)),
     Some(ViolationCode::RangeOverflow)
   );
 }
 
-/// D1 / #344: a user type only needs a `Validate` impl for its own leaf.
+/// D1 / #344: a user type only needs a `Constraint` impl for its own leaf.
 #[test]
 fn userland_value_type_and_leaf() {
   struct UserId(u64);
@@ -93,7 +108,7 @@ fn userland_value_type_and_leaf() {
     NonZero,
     Below(u64),
   }
-  impl Validate<UserId> for IdCheck {
+  impl Constraint<UserId> for IdCheck {
     fn validate(&self, value: &UserId) -> Result<(), Violation> {
       let ok = match self {
         IdCheck::NonZero => value.0 != 0,
@@ -107,10 +122,10 @@ fn userland_value_type_and_leaf() {
     }
   }
 
-  let rule = Rule::from(IdCheck::NonZero).and(IdCheck::Below(1000));
-  assert!(rule.validate(&UserId(7)).is_ok());
+  let constraints = Constraints::from(IdCheck::NonZero).and(IdCheck::Below(1000));
+  assert!(constraints.validate(&UserId(7)).is_ok());
   assert_eq!(
-    code(rule.validate(&UserId(0))),
+    code(constraints.validate(&UserId(0))),
     Some(ViolationCode::Custom("user_id"))
   );
 }
@@ -122,26 +137,26 @@ fn userland_value_type_and_leaf() {
 /// C1, C2. A step counts from its `min`, as HTML's does.
 #[test]
 fn step_counts_from_min_and_never_panics() {
-  let odd = Rule::from(NumCheck::Step { min: 1, step: 2 });
+  let odd = Constraints::from(NumConstraint::Step { min: 1, step: 2 });
   assert!(odd.validate(&1).is_ok());
   assert!(odd.validate(&7).is_ok());
   assert_eq!(code(odd.validate(&4)), Some(ViolationCode::StepMismatch));
   assert_eq!(code(odd.validate(&-1)), Some(ViolationCode::RangeUnderflow));
 
   // No overflow at the extremes, and no panic on a step `bind` would reject.
-  let wide = Rule::from(NumCheck::Step {
+  let wide = Constraints::from(NumConstraint::Step {
     min: i32::MIN,
     step: 2,
   });
   assert!(wide.validate(&(i32::MAX - 1)).is_ok());
   assert!(wide.validate(&i32::MAX).is_err());
   for step in [-1, 0] {
-    let rule = Rule::from(NumCheck::Step {
+    let constraints = Constraints::from(NumConstraint::Step {
       min: i32::MIN,
       step,
     });
-    let _ = rule.validate(&i32::MIN);
-    let _ = rule.validate(&i32::MAX);
+    let _ = constraints.validate(&i32::MIN);
+    let _ = constraints.validate(&i32::MAX);
   }
 
   for (value, min, step, expected) in [
@@ -158,7 +173,7 @@ fn step_counts_from_min_and_never_panics() {
     (f64::INFINITY, 0.0, 0.1, false),
     (f64::MAX, 0.0, f64::MIN_POSITIVE, false),
   ] {
-    let ok = Rule::from(NumCheck::Step { min, step })
+    let ok = Constraints::from(NumConstraint::Step { min, step })
       .validate(&value)
       .is_ok();
     assert_eq!(ok, expected, "{value} from {min} step {step}");
@@ -175,7 +190,7 @@ fn step_counts_from_min_and_never_panics() {
     (f32::INFINITY, 0.0, 0.1, false),
     (f32::MAX, 0.0, f32::MIN_POSITIVE, false),
   ] {
-    let ok = Rule::from(NumCheck::Step { min, step })
+    let ok = Constraints::from(NumConstraint::Step { min, step })
       .validate(&value)
       .is_ok();
     assert_eq!(ok, expected, "{value} from {min} step {step}");
@@ -185,10 +200,16 @@ fn step_counts_from_min_and_never_panics() {
 /// C8
 #[test]
 fn exact_length_reports_the_right_direction() {
-  let rule = Rule::from(StrCheck::ExactLength(5));
-  assert_eq!(code(rule.validate("hi")), Some(ViolationCode::TooShort));
-  assert_eq!(code(rule.validate("hello!!")), Some(ViolationCode::TooLong));
-  assert!(rule.validate("héllo").is_ok());
+  let constraints = Constraints::from(StrConstraint::ExactLength(5));
+  assert_eq!(
+    code(constraints.validate("hi")),
+    Some(ViolationCode::TooShort)
+  );
+  assert_eq!(
+    code(constraints.validate("hello!!")),
+    Some(ViolationCode::TooLong)
+  );
+  assert!(constraints.validate("héllo").is_ok());
 }
 
 /// A pattern searches the value; the HTML `pattern` attribute matches all of
@@ -205,18 +226,18 @@ fn patterns_search_and_convert_for_html() {
 /// C9, C10
 #[test]
 fn hostname_accepts_punycode_and_checks_ipv6_ranges() {
-  let host = Rule::from(StrCheck::Hostname(Default::default()));
+  let host = Constraints::from(StrConstraint::Hostname(Default::default()));
   assert!(host.validate("example.xn--p1ai").is_ok());
   assert!(host.validate("EXAMPLE.COM.").is_ok());
   assert!(host.validate("1.2.3").is_err());
   assert!(host.validate("exa_mple.com").is_err());
   assert!(host.validate("localhost").is_err());
 
-  let email = Rule::from(StrCheck::Email(Default::default()));
+  let email = Constraints::from(StrConstraint::Email(Default::default()));
   assert!(email.validate("a@example.xn--p1ai").is_ok());
   assert!(email.validate("a..b@example.com").is_err());
 
-  let public = Rule::from(StrCheck::Hostname(HostnameOptions {
+  let public = Constraints::from(StrConstraint::Hostname(HostnameOptions {
     require_public_ip: true,
     ..Default::default()
   }));
@@ -236,34 +257,37 @@ fn hostname_accepts_punycode_and_checks_ipv6_ranges() {
 }
 
 // ---------------------------------------------------------------------------
-// D2: the rule is its own wire format
+// D2: constraints are their own wire format
 // ---------------------------------------------------------------------------
 
 /// C3, C4, C4b, A9
 #[test]
 fn every_rule_tree_round_trips() {
-  let rule = Rule::from(StrCheck::NotBlank)
-    .and(Rule::from(StrCheck::MinLength(3)).with_message("Too short."))
-    .and(Rule::from(StrCheck::MaxLength(20)).with_message_key("signup-name-too-long"))
-    .and(Rule::from(StrCheck::Email(Default::default())).when(StrCheck::pattern("@").unwrap()))
-    .and(Rule::from(StrCheck::custom("not_banned", |_| Ok(()))).not());
+  let constraints = Constraints::from(StrConstraint::NotBlank)
+    .and(Constraints::from(StrConstraint::MinLength(3)).with_message("Too short."))
+    .and(Constraints::from(StrConstraint::MaxLength(20)).with_message_key("signup-name-too-long"))
+    .and(
+      Constraints::from(StrConstraint::Email(Default::default()))
+        .when(StrConstraint::pattern("@").unwrap()),
+    )
+    .and(Constraints::from(StrConstraint::custom("not_banned", |_| Ok(()))).not());
 
-  let value = serde_json::to_value(&rule).unwrap();
+  let value = serde_json::to_value(&constraints).unwrap();
   assert_eq!(
     value,
     json!({"type": "all", "config": [
       {"type": "not_blank"},
       {"type": "with_message", "config": {
-        "rule": {"type": "min_length", "config": 3},
+        "constraints": {"type": "min_length", "config": 3},
         "message": {"text": "Too short."}
       }},
       {"type": "with_message", "config": {
-        "rule": {"type": "max_length", "config": 20},
+        "constraints": {"type": "max_length", "config": 20},
         "message": {"key": "signup-name-too-long"}
       }},
       {"type": "when", "config": {
         "condition": {"type": "pattern", "config": "@"},
-        "then_rule": {"type": "email", "config": {
+        "then": {"type": "email", "config": {
           "allow_dns": true, "allow_local": false, "max_local_part_length": 64
         }}
       }},
@@ -271,18 +295,18 @@ fn every_rule_tree_round_trips() {
     ]})
   );
   assert_eq!(
-    serde_json::from_value::<Rule<StrCheck>>(value).unwrap(),
-    rule
+    serde_json::from_value::<Constraints<StrConstraint>>(value).unwrap(),
+    constraints
   );
 }
 
 #[test]
 fn option_fields_are_defaulted() {
-  let rule: Rule<StrCheck> =
+  let constraints: Constraints<StrConstraint> =
     serde_json::from_value(json!({"type": "email", "config": {"allow_local": true}})).unwrap();
   assert_eq!(
-    rule,
-    Rule::Leaf(StrCheck::Email(EmailOptions {
+    constraints,
+    Constraints::Leaf(StrConstraint::Email(EmailOptions {
       allow_local: true,
       ..Default::default()
     }))
@@ -291,20 +315,23 @@ fn option_fields_are_defaulted() {
 
 #[test]
 fn numeric_rules_round_trip() {
-  let rule = Rule::from(NumCheck::Step { min: 0, step: 5 }).or(NumCheck::Equals(99));
-  let text = serde_json::to_string(&rule).unwrap();
+  let constraints =
+    Constraints::from(NumConstraint::Step { min: 0, step: 5 }).or(NumConstraint::Equals(99));
+  let text = serde_json::to_string(&constraints).unwrap();
   assert_eq!(
     text,
     r#"{"type":"any","config":[{"type":"step","config":{"min":0,"step":5}},{"type":"equals","config":99}]}"#
   );
   assert_eq!(
-    serde_json::from_str::<Rule<NumCheck<i32>>>(&text).unwrap(),
-    rule
+    serde_json::from_str::<Constraints<NumConstraint<i32>>>(&text).unwrap(),
+    constraints
   );
-  // HTML's rule: no step without a min.
+  // HTML's constraints: no step without a min.
   assert!(
-    serde_json::from_value::<Rule<NumCheck<i32>>>(json!({"type": "step", "config": {"step": 5}}))
-      .is_err()
+    serde_json::from_value::<Constraints<NumConstraint<i32>>>(
+      json!({"type": "step", "config": {"step": 5}})
+    )
+    .is_err()
   );
 }
 
@@ -313,35 +340,39 @@ fn numeric_rules_round_trip() {
 fn config_errors_surface_at_parse_or_bind() {
   // A bad regex cannot be constructed or deserialized.
   assert!(matches!(
-    StrCheck::pattern("("),
+    StrConstraint::pattern("("),
     Err(ConfigError::InvalidPattern { .. })
   ));
-  let err = serde_json::from_value::<StrCheck>(json!({"type": "pattern", "config": "("}))
+  let err = serde_json::from_value::<StrConstraint>(json!({"type": "pattern", "config": "("}))
     .unwrap_err()
     .to_string();
   assert!(err.starts_with("invalid pattern `(`"), "{err}");
 
   assert_eq!(
-    Rule::from(StrCheck::named("nope"))
+    Constraints::from(StrConstraint::named("nope"))
       .bind(&StrRegistry::new())
       .unwrap_err(),
-    ConfigError::UnknownCheck("nope".into())
+    ConfigError::UnknownConstraint("nope".into())
   );
 
   assert!(matches!(
-    Rule::from(NumCheck::Range { min: 10, max: 0 }).bind(),
+    Constraints::from(NumConstraint::Range { min: 10, max: 0 }).bind(),
     Err(ConfigError::InvertedRange { .. })
   ));
   for step in [0.0, -0.5] {
     assert_eq!(
-      Rule::from(NumCheck::Step { min: 0.0, step })
+      Constraints::from(NumConstraint::Step { min: 0.0, step })
         .bind()
         .unwrap_err(),
       ConfigError::NonPositiveStep
     );
   }
-  assert!(Rule::from(NumCheck::Min(f64::NAN)).bind().is_err());
-  assert!(Rule::from(NumCheck::Min(1)).bind().is_ok());
+  assert!(
+    Constraints::from(NumConstraint::Min(f64::NAN))
+      .bind()
+      .is_err()
+  );
+  assert!(Constraints::from(NumConstraint::Min(1)).bind().is_ok());
 }
 
 fn reserved_names() -> StrRegistry {
@@ -361,31 +392,32 @@ fn reserved_names() -> StrRegistry {
 
 #[test]
 fn named_checks_bind_from_the_registry() {
-  let parsed: Rule<StrCheck> = serde_json::from_value(json!({"type": "all", "config": [
-    {"type": "min_length", "config": 2},
-    {"type": "named", "config": "not_banned"}
-  ]}))
-  .unwrap();
-  let rule = parsed.bind(&reserved_names()).unwrap();
+  let parsed: Constraints<StrConstraint> =
+    serde_json::from_value(json!({"type": "all", "config": [
+      {"type": "min_length", "config": 2},
+      {"type": "named", "config": "not_banned"}
+    ]}))
+    .unwrap();
+  let constraints = parsed.bind(&reserved_names()).unwrap();
 
-  assert!(rule.validate("alice").is_ok());
-  let err = rule.validate("root").unwrap_err();
+  assert!(constraints.validate("alice").is_ok());
+  let err = constraints.validate("root").unwrap_err();
   assert_eq!(err.to_string(), "That name is reserved.");
   assert_eq!(err.code().as_str(), "reserved_name");
 }
 
-/// A named check that was never bound fails, and neither `Not` nor a `When`
+/// A named constraint that was never bound fails, and neither `Not` nor a `When`
 /// condition can turn that failure into a pass.
 #[test]
 fn unbound_named_checks_never_pass() {
-  let unbound = || Rule::from(StrCheck::named("not_banned"));
-  let fault = Some(ViolationCode::UnboundCheck);
+  let unbound = || Constraints::from(StrConstraint::named("not_banned"));
+  let fault = Some(ViolationCode::UnboundConstraint);
 
   assert_eq!(code(unbound().validate("alice")), fault);
   assert_eq!(code(unbound().not().validate("alice")), fault);
   assert_eq!(
     code(
-      Rule::from(StrCheck::MinLength(1))
+      Constraints::from(StrConstraint::MinLength(1))
         .when(unbound())
         .validate("alice")
     ),
@@ -408,7 +440,7 @@ fn unbound_named_checks_never_pass() {
 /// C5
 #[test]
 fn violations_carry_parameters() {
-  let err = Rule::from(StrCheck::MinLength(3))
+  let err = Constraints::from(StrConstraint::MinLength(3))
     .validate("a")
     .unwrap_err();
   let v = &err;
@@ -438,7 +470,7 @@ impl Messages for Catalogue {
 
 #[test]
 fn messages_come_from_the_apps_catalogue() {
-  let err = Rule::from(StrCheck::MinLength(3))
+  let err = Constraints::from(StrConstraint::MinLength(3))
     .validate("a")
     .unwrap_err();
   let v = &err;
@@ -461,8 +493,9 @@ fn messages_come_from_the_apps_catalogue() {
 
 #[test]
 fn message_keys_make_overrides_translatable() {
-  let rule = Rule::from(StrCheck::MinLength(8)).with_message_key("signup-password-short");
-  let err = rule.validate("abc").unwrap_err();
+  let constraints =
+    Constraints::from(StrConstraint::MinLength(8)).with_message_key("signup-password-short");
+  let err = constraints.validate("abc").unwrap_err();
   let v = &err;
 
   assert_eq!(v.message_key(), Some("signup-password-short"));
@@ -484,8 +517,9 @@ fn message_keys_make_overrides_translatable() {
 
 #[test]
 fn with_message_overrides_text_but_keeps_code_and_params() {
-  let rule = Rule::from(StrCheck::MinLength(8)).with_message("Password too short.");
-  let err = rule.validate("abc").unwrap_err();
+  let constraints =
+    Constraints::from(StrConstraint::MinLength(8)).with_message("Password too short.");
+  let err = constraints.validate("abc").unwrap_err();
   let v = &err;
   assert_eq!(v.to_string(), "Password too short.");
   assert_eq!(v.code(), ViolationCode::TooShort);
@@ -493,15 +527,15 @@ fn with_message_overrides_text_but_keeps_code_and_params() {
 }
 
 // ---------------------------------------------------------------------------
-// D3, D5: presence on the field; async checks as a separate type
+// D3, D5: presence on the field; async constraints as a separate type
 // ---------------------------------------------------------------------------
 
 #[test]
 fn presence_is_decided_by_the_field() {
-  let required = Field::<str, StrCheck>::new("name").rule(StrCheck::MinLength(2));
-  let optional = Field::<str, StrCheck>::new("nickname")
+  let required = Field::<str, StrConstraint>::new("name").constraints(StrConstraint::MinLength(2));
+  let optional = Field::<str, StrConstraint>::new("nickname")
     .optional()
-    .rule(StrCheck::MinLength(2));
+    .constraints(StrConstraint::MinLength(2));
 
   assert_eq!(
     code(required.validate_option(None)),
@@ -516,7 +550,7 @@ fn presence_is_decided_by_the_field() {
 
 struct NameIsFree;
 
-impl AsyncValidate<str> for NameIsFree {
+impl AsyncConstraint<str> for NameIsFree {
   fn validate_async<'a>(&'a self, value: &'a str) -> BoxFuture<'a, Result<(), Violation>> {
     Box::pin(async move {
       if value == "taken" {
@@ -531,20 +565,20 @@ impl AsyncValidate<str> for NameIsFree {
   }
 }
 
-/// C6: a sync call cannot pretend the async check ran.
+/// C6: a sync call cannot pretend the async constraint ran.
 #[tokio::test(flavor = "current_thread")]
-async fn async_validators_run_after_sync_rules() {
-  let field = Field::<str, StrCheck>::new("username")
-    .rule(StrCheck::MinLength(3))
-    .async_validator(NameIsFree);
+async fn async_constraints_run_after_sync_rules() {
+  let field = Field::<str, StrConstraint>::new("username")
+    .constraints(StrConstraint::MinLength(3))
+    .async_constraint(NameIsFree);
 
-  assert!(field.has_async_validators());
+  assert!(field.has_async_constraints());
   assert!(field.validate_async("alice").await.is_ok());
   assert_eq!(
     field.validate_async("taken").await.unwrap_err().to_string(),
     "Username already taken."
   );
-  // The sync rule fails first; the lookup is not attempted.
+  // The sync constraints fail first; the lookup is not attempted.
   assert_eq!(
     code(field.validate_async("ab").await),
     Some(ViolationCode::TooShort)
@@ -599,7 +633,7 @@ fn filters_apply_unicode_case_mappings() {
 
 #[test]
 fn parsing_changes_type_then_numeric_rules_apply() {
-  let age_rule = Rule::from(NumCheck::Range { min: 0u8, max: 130 });
+  let age_rule = Constraints::from(NumConstraint::Range { min: 0u8, max: 130 });
 
   let age: u8 = FromStrParse::new().parse(" 42 ").unwrap();
   assert!(age_rule.validate(&age).is_ok());
@@ -612,23 +646,25 @@ fn parsing_changes_type_then_numeric_rules_apply() {
 // D8: a fieldset written by hand, the way a derive would generate it
 // ---------------------------------------------------------------------------
 
-type StrField = Field<str, StrCheck>;
+type StrField = Field<str, StrConstraint>;
 
 // Rules are built once, not on every `validate()` call.
 static EMAIL: LazyLock<StrField> = LazyLock::new(|| {
-  StrField::new("email")
-    .rule(Rule::from(StrCheck::NotBlank).and(StrCheck::Email(Default::default())))
+  StrField::new("email").constraints(
+    Constraints::from(StrConstraint::NotBlank).and(StrConstraint::Email(Default::default())),
+  )
 });
 static PASSWORD: LazyLock<StrField> =
-  LazyLock::new(|| StrField::new("password").rule(StrCheck::MinLength(8)));
+  LazyLock::new(|| StrField::new("password").constraints(StrConstraint::MinLength(8)));
 static NICKNAME: LazyLock<StrField> = LazyLock::new(|| {
   StrField::new("nickname")
     .optional()
-    .rule(Rule::from(StrCheck::MinLength(2)).and(StrCheck::MaxLength(20)))
+    .constraints(Constraints::from(StrConstraint::MinLength(2)).and(StrConstraint::MaxLength(20)))
 });
 static TAG: LazyLock<StrField> =
-  LazyLock::new(|| StrField::new("tags").rule(StrCheck::pattern("^[a-z]+$").unwrap()));
-static CITY: LazyLock<StrField> = LazyLock::new(|| StrField::new("city").rule(StrCheck::NotBlank));
+  LazyLock::new(|| StrField::new("tags").constraints(StrConstraint::pattern("^[a-z]+$").unwrap()));
+static CITY: LazyLock<StrField> =
+  LazyLock::new(|| StrField::new("city").constraints(StrConstraint::NotBlank));
 
 #[derive(Debug, Clone, PartialEq)]
 struct Address {
@@ -756,7 +792,7 @@ fn fieldset_reports_structured_paths() {
 }
 
 // ---------------------------------------------------------------------------
-// Browser side: HTML attributes without JavaScript, the JSON rule with it
+// Browser side: HTML attributes without JavaScript, the JSON constraints with it
 // ---------------------------------------------------------------------------
 
 fn attrs(pairs: &[(&'static str, &str)]) -> Vec<Attribute> {
@@ -765,10 +801,13 @@ fn attrs(pairs: &[(&'static str, &str)]) -> Vec<Attribute> {
 
 #[test]
 fn string_rules_emit_html_attributes() {
-  let username = StrField::new("username").rule(
-    Rule::from(StrCheck::MinLength(3))
-      .and(StrCheck::MaxLength(20))
-      .and(Rule::from(StrCheck::pattern("^[a-z0-9_]+$").unwrap()).with_message("Lowercase only.")),
+  let username = StrField::new("username").constraints(
+    Constraints::from(StrConstraint::MinLength(3))
+      .and(StrConstraint::MaxLength(20))
+      .and(
+        Constraints::from(StrConstraint::pattern("^[a-z0-9_]+$").unwrap())
+          .with_message("Lowercase only."),
+      ),
   );
   assert_eq!(
     username.html_attributes(),
@@ -781,13 +820,13 @@ fn string_rules_emit_html_attributes() {
   );
 
   assert_eq!(
-    Rule::from(StrCheck::ExactLength(6)).html_attributes(),
+    Constraints::from(StrConstraint::ExactLength(6)).html_attributes(),
     attrs(&[("minlength", "6"), ("maxlength", "6")])
   );
 
   let email = StrField::new("email")
     .optional()
-    .rule(StrCheck::Email(Default::default()));
+    .constraints(StrConstraint::Email(Default::default()));
   assert_eq!(email.html_attributes(), attrs(&[("type", "email")]));
 }
 
@@ -800,7 +839,8 @@ fn not_blank_is_a_pattern_attribute() {
     attrs(&[("required", ""), ("pattern", r"[\s\S]*\S[\s\S]*")])
   );
 
-  let both = Rule::from(StrCheck::NotBlank).and(StrCheck::pattern("^[a-z ]+$").unwrap());
+  let both =
+    Constraints::from(StrConstraint::NotBlank).and(StrConstraint::pattern("^[a-z ]+$").unwrap());
   assert_eq!(
     both.html_attributes(),
     attrs(&[(
@@ -812,8 +852,8 @@ fn not_blank_is_a_pattern_attribute() {
 
 #[test]
 fn numeric_rules_emit_html_attributes() {
-  let quantity =
-    Rule::from(NumCheck::Range { min: 1, max: 99 }).and(NumCheck::Step { min: 1, step: 2 });
+  let quantity = Constraints::from(NumConstraint::Range { min: 1, max: 99 })
+    .and(NumConstraint::Step { min: 1, step: 2 });
   assert_eq!(
     quantity.html_attributes(),
     attrs(&[("min", "1"), ("max", "99"), ("step", "2")])
@@ -821,7 +861,8 @@ fn numeric_rules_emit_html_attributes() {
 
   // Two different lower bounds cannot both be `min`; `step` counts from
   // `min`, so it goes too. The browser is left laxer, never stricter.
-  let conflict = Rule::from(NumCheck::Min(5)).and(NumCheck::Step { min: 0, step: 2 });
+  let conflict =
+    Constraints::from(NumConstraint::Min(5)).and(NumConstraint::Step { min: 0, step: 2 });
   assert_eq!(conflict.html_attributes(), attrs(&[]));
 }
 
@@ -829,13 +870,16 @@ fn numeric_rules_emit_html_attributes() {
 /// JavaScript as part of the field's JSON.
 #[test]
 fn conditional_rules_go_to_javascript_as_json() {
-  let contact = StrField::new("contact").optional().rule(
-    Rule::from(StrCheck::MaxLength(254))
+  let contact = StrField::new("contact").optional().constraints(
+    Constraints::from(StrConstraint::MaxLength(254))
       .and(
-        Rule::from(StrCheck::Email(Default::default())).or(StrCheck::Hostname(Default::default())),
+        Constraints::from(StrConstraint::Email(Default::default()))
+          .or(StrConstraint::Hostname(Default::default())),
       )
-      .and(Rule::from(StrCheck::Equals("admin".into())).not())
-      .and(Rule::from(StrCheck::MinLength(6)).when(StrCheck::pattern("@").unwrap())),
+      .and(Constraints::from(StrConstraint::Equals("admin".into())).not())
+      .and(
+        Constraints::from(StrConstraint::MinLength(6)).when(StrConstraint::pattern("@").unwrap()),
+      ),
   );
 
   assert_eq!(contact.html_attributes(), attrs(&[("maxlength", "254")]));
@@ -843,7 +887,7 @@ fn conditional_rules_go_to_javascript_as_json() {
   let json = serde_json::to_value(&contact).unwrap();
   assert_eq!(json["name"], "contact");
   assert_eq!(json["required"], false);
-  let parts = &json["rule"]["config"];
+  let parts = &json["constraints"]["config"];
   assert_eq!(parts[0], json!({"type": "max_length", "config": 254}));
   assert_eq!(parts[1]["type"], "any");
   assert_eq!(parts[1]["config"][1]["type"], "hostname");
@@ -855,13 +899,13 @@ fn conditional_rules_go_to_javascript_as_json() {
     parts[3],
     json!({"type": "when", "config": {
       "condition": {"type": "pattern", "config": "@"},
-      "then_rule": {"type": "min_length", "config": 6}
+      "then": {"type": "min_length", "config": 6}
     }})
   );
 
   assert_eq!(
     serde_json::to_value(&*PASSWORD).unwrap(),
-    json!({"name": "password", "required": true, "rule": {"type": "min_length", "config": 8}})
+    json!({"name": "password", "required": true, "constraints": {"type": "min_length", "config": 8}})
   );
 }
 
@@ -869,10 +913,12 @@ fn conditional_rules_go_to_javascript_as_json() {
 /// generic untagged error rather than "unknown variant".
 #[test]
 fn unknown_leaf_type_has_a_generic_error() {
-  let err = serde_json::from_value::<Rule<StrCheck>>(json!({"type": "min_lenght", "config": 3}))
-    .unwrap_err();
+  let err = serde_json::from_value::<Constraints<StrConstraint>>(
+    json!({"type": "min_lenght", "config": 3}),
+  )
+  .unwrap_err();
   assert_eq!(
     err.to_string(),
-    "data did not match any variant of untagged enum Rule"
+    "data did not match any variant of untagged enum Constraints"
   );
 }

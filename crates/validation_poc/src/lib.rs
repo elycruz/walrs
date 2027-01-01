@@ -9,35 +9,36 @@
 //! silent pass:
 //!
 //! ```compile_fail
-//! use walrs_validation_poc::{NumCheck, Rule, Validate};
+//! use walrs_validation_poc::{NumConstraint, Constraints, Constraint};
 //!
-//! let rule = Rule::from(NumCheck::Min(0));
-//! rule.validate("not a number");
+//! let constraints = Constraints::from(NumConstraint::Min(0));
+//! constraints.validate("not a number");
 //! ```
 //!
 //! ```
-//! use walrs_validation_poc::{Rule, StrCheck, Validate};
+//! use walrs_validation_poc::{Constraints, StrConstraint, Constraint};
 //!
-//! let rule = Rule::from(StrCheck::MinLength(3)).and(StrCheck::MaxLength(20));
-//! assert!(rule.validate("hello").is_ok());
-//! assert!(rule.validate("hi").is_err());
+//! let constraints = Constraints::from(StrConstraint::MinLength(3)).and(StrConstraint::MaxLength(20));
+//! assert!(constraints.validate("hello").is_ok());
+//! assert!(constraints.validate("hi").is_err());
 //! ```
 
+pub mod constraints;
 pub mod field;
 pub mod filter;
 pub mod html;
 pub mod number;
-pub mod rule;
 pub mod string;
 pub mod violation;
 
-pub use field::{AsyncValidate, BoxFuture, Field, Fieldset, Presence, Validated};
+pub use constraints::{Constraint, Constraints};
+pub use field::{AsyncConstraint, BoxFuture, Field, Fieldset, Presence, Validated};
 pub use filter::{FromStrParse, Parse, StrFilter};
-pub use html::{Attribute, HtmlConstraints};
-pub use number::{NumCheck, Number};
-pub use rule::{Rule, Validate};
+pub use html::{Attribute, ToHtmlAttributes};
+pub use number::{NumConstraint, Number};
 pub use string::{
-  ConfigError, EmailOptions, FnCheck, HostnameOptions, Named, Pattern, StrCheck, StrRegistry,
+  ConfigError, EmailOptions, FnConstraint, HostnameOptions, Named, Pattern, StrConstraint,
+  StrRegistry,
 };
 pub use violation::{
   English, FieldViolation, FieldViolations, MessageOverride, Messages, Param, Path, PathSegment,

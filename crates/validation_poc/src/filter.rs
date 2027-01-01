@@ -1,4 +1,4 @@
-//! Filters on the same pattern as rules (D7): one enum per value kind, and a
+//! Filters on the same pattern as constraints (D7): one enum per value kind, and a
 //! separate type-changing parse step.
 
 use crate::violation::{Violation, ViolationCode};

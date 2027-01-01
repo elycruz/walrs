@@ -1,6 +1,6 @@
-//! Fields, presence, async checks, and the fieldset contract (D3, D5, D8).
+//! Fields, presence, async constraints, and the fieldset contract (D3, D5, D8).
 
-use crate::rule::{Rule, Validate};
+use crate::constraints::{Constraint, Constraints};
 use crate::violation::{FieldViolations, Violation, ViolationCode};
 use serde::ser::SerializeMap;
 use serde::{Serialize, Serializer};
@@ -17,33 +17,33 @@ pub enum Presence {
   Optional,
 }
 
-/// A boxed future, as returned by [`AsyncValidate`].
+/// A boxed future, as returned by [`AsyncConstraint`].
 pub type BoxFuture<'a, O> = Pin<Box<dyn Future<Output = O> + Send + 'a>>;
 
-/// A check that needs to await (a uniqueness lookup, a remote call).
+/// A constraint that needs to await (a uniqueness lookup, a remote call).
 ///
-/// It is a separate type from [`Rule`]: no sync method accepts one, so an
-/// async check cannot be skipped by calling the wrong method.
-pub trait AsyncValidate<T: ?Sized>: Send + Sync {
+/// It is a separate type from [`Constraints`]: no sync method accepts one, so an
+/// async constraint cannot be skipped by calling the wrong method.
+pub trait AsyncConstraint<T: ?Sized>: Send + Sync {
   fn validate_async<'a>(&'a self, value: &'a T) -> BoxFuture<'a, Result<(), Violation>>;
 }
 
-/// One named input: presence, a sync rule, and async checks.
+/// One named input: presence, sync constraints, and async constraints.
 pub struct Field<T: ?Sized, L> {
   pub name: &'static str,
   pub presence: Presence,
-  pub rule: Option<Rule<L>>,
-  async_validators: Vec<Arc<dyn AsyncValidate<T>>>,
+  pub constraints: Option<Constraints<L>>,
+  async_constraints: Vec<Arc<dyn AsyncConstraint<T>>>,
 }
 
-impl<T: ?Sized, L: Validate<T>> Field<T, L> {
-  /// A required field with no rule.
+impl<T: ?Sized, L: Constraint<T>> Field<T, L> {
+  /// A required field with no constraints.
   pub fn new(name: &'static str) -> Self {
     Self {
       name,
       presence: Presence::Required,
-      rule: None,
-      async_validators: Vec::new(),
+      constraints: None,
+      async_constraints: Vec::new(),
     }
   }
 
@@ -52,30 +52,30 @@ impl<T: ?Sized, L: Validate<T>> Field<T, L> {
     self
   }
 
-  pub fn rule(mut self, rule: impl Into<Rule<L>>) -> Self {
-    self.rule = Some(rule.into());
+  pub fn constraints(mut self, constraints: impl Into<Constraints<L>>) -> Self {
+    self.constraints = Some(constraints.into());
     self
   }
 
-  pub fn async_validator(mut self, validator: impl AsyncValidate<T> + 'static) -> Self {
-    self.async_validators.push(Arc::new(validator));
+  pub fn async_constraint(mut self, validator: impl AsyncConstraint<T> + 'static) -> Self {
+    self.async_constraints.push(Arc::new(validator));
     self
   }
 
-  /// `true` if this field has checks that only `validate_async` runs.
-  pub fn has_async_validators(&self) -> bool {
-    !self.async_validators.is_empty()
+  /// `true` if this field has constraints that only `validate_async` runs.
+  pub fn has_async_constraints(&self) -> bool {
+    !self.async_constraints.is_empty()
   }
 
-  /// Validates a present value with the sync rule.
+  /// Validates a present value with the sync constraints.
   pub fn validate(&self, value: &T) -> Result<(), Violation> {
-    match &self.rule {
-      Some(rule) => rule.validate(value),
+    match &self.constraints {
+      Some(constraints) => constraints.validate(value),
       None => Ok(()),
     }
   }
 
-  /// Validates a possibly missing value: presence first, then the rule.
+  /// Validates a possibly missing value: presence first, then the constraints.
   pub fn validate_option(&self, value: Option<&T>) -> Result<(), Violation> {
     match (value, self.presence) {
       (Some(value), _) => self.validate(value),
@@ -84,7 +84,7 @@ impl<T: ?Sized, L: Validate<T>> Field<T, L> {
     }
   }
 
-  /// Runs the sync rule, then, only if it passed, the async checks, in
+  /// Runs the sync constraints, then, only if they passed, the async ones, in
   /// order, stopping at the first failure.
   pub async fn validate_async(&self, value: &T) -> Result<(), Violation>
   where
@@ -92,23 +92,23 @@ impl<T: ?Sized, L: Validate<T>> Field<T, L> {
     L: Sync,
   {
     self.validate(value)?;
-    for validator in &self.async_validators {
+    for validator in &self.async_constraints {
       validator.validate_async(value).await?;
     }
     Ok(())
   }
 }
 
-/// The client-side description of a field: `{name, required, rule?}`. This
-/// is what a JavaScript validator receives; it carries the whole rule tree.
-/// Async checks are server-only and are not included.
+/// The client-side description of a field: `{name, required, constraints?}`. This
+/// is what a JavaScript validator receives; it carries the whole constraint tree.
+/// Async constraints are server-only and are not included.
 impl<T: ?Sized, L: Serialize> Serialize for Field<T, L> {
   fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
     let mut map = serializer.serialize_map(None)?;
     map.serialize_entry("name", self.name)?;
     map.serialize_entry("required", &(self.presence == Presence::Required))?;
-    if let Some(rule) = &self.rule {
-      map.serialize_entry("rule", rule)?;
+    if let Some(constraints) = &self.constraints {
+      map.serialize_entry("constraints", constraints)?;
     }
     map.end()
   }
@@ -142,7 +142,7 @@ pub trait Fieldset: Sized {
     self
   }
 
-  /// Validates every field and any cross-field rules.
+  /// Validates every field and any cross-field constraints.
   fn validate(&self) -> Result<(), FieldViolations>;
 
   /// Filters, validates, and marks the result as validated.

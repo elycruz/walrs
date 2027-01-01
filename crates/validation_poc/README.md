@@ -13,21 +13,21 @@ committing to a rewrite.
 
 | Design point | Where | What it shows |
 |---|---|---|
-| D1 leaf-typed rule tree | `src/rule.rs`, `src/string.rs`, `src/number.rs` | `Rule<L>` with one traversal; `StrCheck`, `NumCheck<N>` leaves; a leaf on the wrong value type does not compile |
-| D2 the rule is its own wire format | `src/string.rs`, `src/number.rs` | `StrCheck` and `NumCheck<N>` serialize and deserialize directly; a bad regex is a parse error; `bind()` attaches named checks and rejects unknown names, non-finite numbers, inverted ranges and non-positive steps |
-| D3 presence on the field | `src/field.rs` | `Presence::{Required, Optional}`; rules only see present values |
-| D4 one validation trait | `src/rule.rs` | `Validate::validate(&value) -> Result<(), Violation>`; implemented by leaves and by `Rule`, so a bare leaf validates without wrapping; a rule stops at its first failure, a fieldset reports one violation per failing value |
-| D5 async as a separate type | `src/field.rs` | `AsyncValidate`, run by `Field::validate_async` after the sync rule passes |
+| D1 leaf-typed constraint tree | `src/constraints.rs`, `src/string.rs`, `src/number.rs` | `Constraints<L>` with one traversal; `StrConstraint`, `NumConstraint<N>` leaves; a leaf on the wrong value type does not compile |
+| D2 constraints are their own wire format | `src/string.rs`, `src/number.rs` | `StrConstraint` and `NumConstraint<N>` serialize and deserialize directly; a bad regex is a parse error; `bind()` attaches named constraints and rejects unknown names, non-finite numbers, inverted ranges and non-positive steps |
+| D3 presence on the field | `src/field.rs` | `Presence::{Required, Optional}`; constraints only see present values |
+| D4 one validation trait | `src/constraints.rs` | `Constraint::validate(&value) -> Result<(), Violation>`; implemented by leaves and by `Constraints`, so a bare leaf validates without wrapping; a constraint tree stops at its first failure, a fieldset reports one violation per failing value |
+| D5 async as a separate type | `src/field.rs` | `AsyncConstraint`, run by `Field::validate_async` after the sync constraints pass |
 | D6 data-carrying violations | `src/violation.rs` | `ViolationCode` + params, `Messages` catalogue, message keys, `rendered()`, `Path` / `FieldViolations` |
 | D7 filters and parsing | `src/filter.rs` | `StrFilter` (borrows when unchanged), `Parse` with a different output type |
-| Browser constraints | `src/html.rs`, `src/field.rs` | `html_attributes()` for pages without JavaScript; `Field` serializes to `{name, required, rule}` for pages with it |
+| Browser constraints | `src/html.rs`, `src/field.rs` | `html_attributes()` for pages without JavaScript; `Field` serializes to `{name, required, constraints}` for pages with it |
 | D8 field and fieldset | `src/field.rs`, `tests/poc.rs` | `Field`, `Validated<T>`, and a hand-written `Fieldset` with nested, indexed and form-level paths |
 
 ```rust
-use walrs_validation_poc::{Rule, StrCheck, Validate};
+use walrs_validation_poc::{Constraints, StrConstraint, Constraint};
 
-let rule = Rule::from(StrCheck::MinLength(3)).and(StrCheck::MaxLength(20));
-assert!(rule.validate("hello").is_ok());
+let constraints = Constraints::from(StrConstraint::MinLength(3)).and(StrConstraint::MaxLength(20));
+assert!(constraints.validate("hello").is_ok());
 ```
 
 `tests/poc.rs` pins the behaviours the review found broken in
@@ -43,14 +43,14 @@ arguments (numbers stay numbers, so plural rules work), and the locale is an
 argument to `render`. `errors.rendered(&catalogue, locale)` serializes with
 the text filled in.
 
-- `Rule::with_message("...")` sets literal text; `with_message_key("...")`
+- `Constraints::with_message("...")` sets literal text; `with_message_key("...")`
   points at an entry in the app's catalogue, so an override can be translated.
-- `ViolationCode::Custom("name_taken")` gives each custom check its own id.
+- `ViolationCode::Custom("name_taken")` gives each custom constraint its own id.
 - `Display` and the `English` catalogue are the fallback.
 
 ## Browser constraints
 
-**Requirement:** the rules must be usable with the browser's Constraint
+**Requirement:** the constraints must be usable with the browser's Constraint
 Validation API: as HTML attributes where there is no JavaScript, and as data
 for a JavaScript validator that reports through `setCustomValidity` where
 there is. Violation codes mirror the `ValidityState` flags, including
@@ -60,18 +60,18 @@ server errors.
 | Check | HTML attribute | `ValidityState` flag / code |
 |---|---|---|
 | `Presence::Required` | `required` | `valueMissing` / `value_missing` |
-| `StrCheck::MinLength` | `minlength` | `tooShort` / `too_short` |
-| `StrCheck::MaxLength` | `maxlength` | `tooLong` / `too_long` |
-| `StrCheck::ExactLength` | `minlength` and `maxlength` | `tooShort`, `tooLong` / `too_short`, `too_long` |
-| `StrCheck::Pattern` | `pattern`, converted by `Pattern::to_html_pattern()` | `patternMismatch` / `pattern_mismatch` |
-| `StrCheck::NotBlank` | `pattern="[\s\S]*\S[\s\S]*"` | `patternMismatch` in the browser, `value_missing` from the server |
-| `StrCheck::Email` | `type="email"` | `typeMismatch` / `type_mismatch` with `type: "email"` |
-| `NumCheck::Min` | `min` | `rangeUnderflow` / `range_underflow` |
-| `NumCheck::Max` | `max` | `rangeOverflow` / `range_overflow` |
-| `NumCheck::Range` | `min` and `max` | `rangeUnderflow`, `rangeOverflow` |
-| `NumCheck::Step { min, step }` | `min` and `step` | `stepMismatch` / `step_mismatch` |
+| `StrConstraint::MinLength` | `minlength` | `tooShort` / `too_short` |
+| `StrConstraint::MaxLength` | `maxlength` | `tooLong` / `too_long` |
+| `StrConstraint::ExactLength` | `minlength` and `maxlength` | `tooShort`, `tooLong` / `too_short`, `too_long` |
+| `StrConstraint::Pattern` | `pattern`, converted by `Pattern::to_html_pattern()` | `patternMismatch` / `pattern_mismatch` |
+| `StrConstraint::NotBlank` | `pattern="[\s\S]*\S[\s\S]*"` | `patternMismatch` in the browser, `value_missing` from the server |
+| `StrConstraint::Email` | `type="email"` | `typeMismatch` / `type_mismatch` with `type: "email"` |
+| `NumConstraint::Min` | `min` | `rangeUnderflow` / `range_underflow` |
+| `NumConstraint::Max` | `max` | `rangeOverflow` / `range_overflow` |
+| `NumConstraint::Range` | `min` and `max` | `rangeUnderflow`, `rangeOverflow` |
+| `NumConstraint::Step { min, step }` | `min` and `step` | `stepMismatch` / `step_mismatch` |
 | `FromStrParse` failure | none (the browser does this for `type="number"`) | `badInput` / `bad_input` |
-| `Equals`, `OneOf`, `Hostname`, named checks | none | JavaScript only |
+| `Equals`, `OneOf`, `Hostname`, named constraints | none | JavaScript only |
 | `Any`, `Not`, `When` | none | JavaScript only |
 
 Decisions that follow from the requirement:
@@ -81,18 +81,18 @@ Decisions that follow from the requirement:
   whole value instead, so the emitter wraps the source
   (`[\s\S]*(?:source)[\s\S]*`, from `Pattern::to_html_pattern()`). In
   JavaScript, `new RegExp(source, "v").test(value)` already searches, so the
-  source from the JSON rule is used as is.
+  source from the JSON is used as is.
 - The regex syntax is not translated. Patterns are Rust `regex` syntax and
   browsers read them as JavaScript; the differences are listed on `Pattern`.
 - Attributes are never stricter than the server. What HTML cannot express
   exactly is left out; two patterns are folded into one with a lookahead.
 - `serde_json::to_string(&field)` is what JavaScript gets. It holds the whole
-  rule, so a client validator does not need the attributes.
+  constraints, so a client validator does not need the attributes.
 
 Still to do for this requirement:
 
-- The JavaScript validator that walks the JSON rule and calls
-  `setCustomValidity` is not written. Named checks would map to functions
+- The JavaScript validator that walks the JSON constraints and calls
+  `setCustomValidity` is not written. Named constraints would map to functions
   registered under the same name on the client.
 - `TypeMismatch` is only produced for email so far; URL is not ported.
 - Known differences: HTML counts length in UTF-16 units and this crate in
@@ -102,7 +102,7 @@ Still to do for this requirement:
 
 - The derive (`#[derive(Fieldset)]`); the fieldset in the tests is written by
   hand, in the shape a derive would generate.
-- Date, URL, URI and IP rules; collection-length rules and an "each item"
+- Date, URL, URI and IP constraints; collection-length constraints and an "each item"
   combinator.
 - Benchmarks, fuzz targets, and any migration of the existing crates.
 
@@ -112,11 +112,11 @@ Still to do for this requirement:
 
 - The traversal is about 40 lines and is the only one. String, numeric and a
   user-defined leaf all go through it.
-- Making a `When` condition an ordinary rule removed the separate `Condition`
+- Making a `When` condition an ordinary constraint tree removed the separate `Condition`
   type and its second evaluation path.
-- Every rule tree serializes, including `with_message` and `when`, in
+- Every constraint tree serializes, including `with_message` and `when`, in
   `snake_case`, with defaulted option fields. Folding the spec type into
-  `StrCheck` left one type per value kind.
+  `StrConstraint` left one type per value kind.
 - `Step` needed no special care to be safe once it lived behind a `Number`
   trait with one method per numeric family.
 - Structured paths made nested, indexed and form-level violations fall out of
@@ -124,28 +124,29 @@ Still to do for this requirement:
 
 **Costs and rough edges**
 
-- The first leaf in a chain needs `Rule::from(..)`; later ones take
-  `impl Into<Rule<L>>`. `Rule::<str>::MinLength(3).and(Rule::MaxLength(20))`
-  becomes `Rule::from(StrCheck::MinLength(3)).and(StrCheck::MaxLength(20))`.
-- Field types carry two parameters (`Field<str, StrCheck>`); an alias per
+- The first leaf in a chain needs `Constraints::from(..)`; later ones take
+  `impl Into<Constraints<L>>`. `Rule::<str>::MinLength(3).and(Rule::MaxLength(20))` in `walrs_validation`
+  becomes `Constraints::from(StrConstraint::MinLength(3)).and(StrConstraint::MaxLength(20))`.
+- Field types carry two parameters (`Field<str, StrConstraint>`); an alias per
   value kind is needed to keep signatures readable.
 - A mistyped leaf name in JSON gets serde's generic
-  "data did not match any variant of untagged enum Rule", because the leaf is
+  "data did not match any variant of untagged enum Constraints", because the leaf is
   an untagged variant. A hand-written `Deserialize` would be needed for a good
   message.
 - `#[serde(default)]` inside the generic enum made the derive demand
   `L: Default`; it needed an explicit `serde(bound)`.
-- One rule cannot mix leaf kinds. A string rule that also wants a
-  user-defined leaf has to use `StrCheck::custom` or a wrapper enum.
-- A deserialized named check has no function until `bind`. Run unbound, it
-  reports `UnboundCheck`, and `Not` and `When` pass that on instead of
+- One tree cannot mix leaf kinds. String constraints that also want a
+  user-defined leaf have to use `StrConstraint::custom` or a wrapper enum.
+- A deserialized named constraint has no function until `bind`. Run unbound, it
+  reports `UnboundConstraint`, and `Not` and `When` pass that on instead of
   treating it as a failed condition; inside an `Any`, another alternative can
-  still pass. "Every rule is runnable" is no longer a type-level guarantee.
+  still pass. "Every constraint is runnable" is no longer a type-level guarantee.
 - Rules on collection items are a loop in the fieldset, not a combinator.
-- A value's rule reports only its first failure, so a form cannot show every
-  problem with one field at once. There is no per-call context either; a
-  rule that needs one (a clock for date rules, request state for a custom
-  check) would have to bring a parameter back to `Validate::validate`.
+- A value's constraints report only their first failure, so a form cannot show every
+  problem with one field at once. There is no per-call context either: the name `Rule` is
+  reserved for a future `Rule<T, Context>` that carries runtime state (a
+  clock for date constraints, request state for a custom constraint), and
+  nothing by that name exists in this crate yet.
 
 **Assessment**
 
