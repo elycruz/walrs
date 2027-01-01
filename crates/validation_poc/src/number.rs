@@ -1,6 +1,6 @@
 //! Numeric leaves (D1). Plain data; `bind` verifies the configuration.
 
-use crate::rules::{Rules, Validate};
+use crate::rules::{Rules, Validatable, Validate};
 use crate::string::ConfigError;
 use crate::violation::{Param, Violation, ViolationCode};
 use serde::{Deserialize, Serialize};
@@ -62,6 +62,10 @@ macro_rules! impl_number_float {
 
 impl_number_float!(f32, f64);
 
+impl<N: Number> Validatable for N {
+  type Rule = NumRule<N>;
+}
+
 /// A numeric rule.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "config", rename_all = "snake_case")]
@@ -72,11 +76,10 @@ pub enum NumRule<N> {
     min: N,
     max: N,
   },
-  /// The value must be `min`, `min + step`, `min + 2 * step`, ... This is
-  /// how HTML's `step` works: it counts from `min`, so a step cannot be
-  /// given without one, and it also enforces the lower bound.
+  /// The value must be `base` plus a whole multiple of `step`, in either
+  /// direction. It is alignment only: a lower bound is `Min` or `Range`.
   Step {
-    min: N,
+    base: N,
     step: N,
   },
   Equals(N),
@@ -108,8 +111,8 @@ impl<N: Number> NumRule<N> {
         }
         Ok(())
       }
-      Self::Step { min, step } => {
-        finite(*min, "min")?;
+      Self::Step { base, step } => {
+        finite(*base, "base")?;
         finite(*step, "step")?;
         if step.is_positive() {
           Ok(())
@@ -154,14 +157,13 @@ impl<N: Number> Validate<N> for NumRule<N> {
       Self::Min(min) => at_least(*min),
       Self::Max(max) => at_most(*max),
       Self::Range { min, max } => at_least(*min).and_then(|()| at_most(*max)),
-      Self::Step { min, step } => {
-        at_least(*min)?;
-        if value.is_on_step(*min, *step) {
+      Self::Step { base, step } => {
+        if value.is_on_step(*base, *step) {
           Ok(())
         } else {
           Err(
             Violation::new(ViolationCode::StepMismatch)
-              .with("min", min.to_param())
+              .with("base", base.to_param())
               .with("step", step.to_param()),
           )
         }

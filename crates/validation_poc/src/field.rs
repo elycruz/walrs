@@ -1,6 +1,6 @@
 //! Fields, presence, async rules, and the fieldset contract (D3, D5, D8).
 
-use crate::rules::{DEFAULT_STOP_ON_FIRST, Ruleset, Validate};
+use crate::rules::{Rules, Validate};
 use crate::violation::{FieldViolations, Violation, ViolationCode, Violations};
 use serde::ser::SerializeMap;
 use serde::{Serialize, Serializer};
@@ -22,7 +22,7 @@ pub type BoxFuture<'a, O> = Pin<Box<dyn Future<Output = O> + Send + 'a>>;
 
 /// A rule that needs to await (a uniqueness lookup, a remote call).
 ///
-/// It is a separate type from [`Ruleset`]: no sync method accepts one, so an
+/// It is a separate type from [`Rules`]: no sync method accepts one, so an
 /// async rule cannot be skipped by calling the wrong method.
 pub trait AsyncValidate<T: ?Sized>: Send + Sync {
   fn validate_async<'a>(&'a self, value: &'a T) -> BoxFuture<'a, Result<(), Violation>>;
@@ -32,7 +32,7 @@ pub trait AsyncValidate<T: ?Sized>: Send + Sync {
 pub struct Field<T: ?Sized, L> {
   pub name: &'static str,
   pub presence: Presence,
-  pub rules: Option<Ruleset<L>>,
+  pub rules: Option<Rules<L>>,
   async_rules: Vec<Arc<dyn AsyncValidate<T>>>,
 }
 
@@ -52,9 +52,9 @@ impl<T: ?Sized, L: Validate<T>> Field<T, L> {
     self
   }
 
-  /// Sets the sync rules. A bare rule or rule tree gets
-  /// [`DEFAULT_STOP_ON_FIRST`]; pass a [`Ruleset`] to choose.
-  pub fn rules(mut self, rules: impl Into<Ruleset<L>>) -> Self {
+  /// Sets the sync rules. They stop at the first violation unless the tree
+  /// says [`report_all`](Rules::report_all).
+  pub fn rules(mut self, rules: impl Into<Rules<L>>) -> Self {
     self.rules = Some(rules.into());
     self
   }
@@ -69,12 +69,10 @@ impl<T: ?Sized, L: Validate<T>> Field<T, L> {
     !self.async_rules.is_empty()
   }
 
-  /// The rules' `stop_on_first`; it also governs the async rules.
+  /// Whether to stop at the first violation; the async rules follow the
+  /// sync ones, and a field without sync rules stops.
   fn stop_on_first(&self) -> bool {
-    self
-      .rules
-      .as_ref()
-      .map_or(DEFAULT_STOP_ON_FIRST, |rules| rules.stop_on_first)
+    !self.rules.as_ref().is_some_and(Rules::reports_all)
   }
 
   /// Validates a present value with the sync rules.
@@ -95,8 +93,7 @@ impl<T: ?Sized, L: Validate<T>> Field<T, L> {
   }
 
   /// Runs the sync rules, then, only if they passed, the async ones, in
-  /// order; stops at the first async failure when the rules' `stop_on_first`
-  /// is set.
+  /// order, stopping at the first async failure unless the rules report all.
   pub async fn validate_async(&self, value: &T) -> Result<(), Violations>
   where
     T: Sync,
@@ -116,7 +113,7 @@ impl<T: ?Sized, L: Validate<T>> Field<T, L> {
   }
 }
 
-/// The client-side description of a field: `{name, required, rules?, stop_on_first?}`. This
+/// The client-side description of a field: `{name, required, rules?}`. This
 /// is what a JavaScript validator receives; it carries the whole rule tree.
 /// Async rules are server-only and are not included.
 impl<T: ?Sized, L: Serialize> Serialize for Field<T, L> {
@@ -124,13 +121,8 @@ impl<T: ?Sized, L: Serialize> Serialize for Field<T, L> {
     let mut map = serializer.serialize_map(None)?;
     map.serialize_entry("name", self.name)?;
     map.serialize_entry("required", &(self.presence == Presence::Required))?;
-    if let Some(Ruleset {
-      rules,
-      stop_on_first,
-    }) = &self.rules
-    {
+    if let Some(rules) = &self.rules {
       map.serialize_entry("rules", rules)?;
-      map.serialize_entry("stop_on_first", stop_on_first)?;
     }
     map.end()
   }

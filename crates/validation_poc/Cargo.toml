@@ -9,6 +9,7 @@ publish = false
 
 [dependencies]
 regex = "1.3.1"
+walrs_validation_poc_derive = { path = "../validation_poc_derive" }
 serde = { version = "1.0.103", features = ["derive"] }
 
 [dev-dependencies]

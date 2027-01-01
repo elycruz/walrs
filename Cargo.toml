@@ -42,6 +42,7 @@ members = [
     "crates/navigation",
     "crates/validation",
     "crates/validation_poc",
+    "crates/validation_poc_derive",
     "crates/rbac",
     "crates/rbac-wasm",
     "crates/fieldset_derive"

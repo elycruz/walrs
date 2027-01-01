@@ -121,6 +121,7 @@ pub struct Violation {
   code: ViolationCode,
   params: Vec<(&'static str, Param)>,
   message: Option<MessageOverride>,
+  path: Path,
 }
 
 impl Violation {
@@ -129,7 +130,21 @@ impl Violation {
       code,
       params: Vec::new(),
       message: None,
+      path: Path::root(),
     }
+  }
+
+  /// Places this violation at item `i` of the value being validated. A rule
+  /// over a collection uses it to say which item failed.
+  pub fn at_index(mut self, i: usize) -> Self {
+    self.path.0.insert(0, PathSegment::Index(i));
+    self
+  }
+
+  /// Where inside the validated value this happened; the root for a rule
+  /// about the value as a whole.
+  pub fn path(&self) -> &Path {
+    &self.path
   }
 
   /// Adds a named parameter (builder style).
@@ -212,8 +227,10 @@ fn write_violation<S: Serializer>(
   }
 
   let mut map = serializer.serialize_map(None)?;
-  if let Some(path) = path {
-    map.serialize_entry("path", path)?;
+  match path {
+    Some(path) => map.serialize_entry("path", path)?,
+    None if !v.path.is_root() => map.serialize_entry("path", &v.path)?,
+    None => {}
   }
   map.serialize_entry("code", &v.code)?;
   map.serialize_entry("params", &Params(&v.params))?;
@@ -333,7 +350,7 @@ impl Messages for English {
       ViolationCode::RangeOverflow => format!("Value must be at most {}.", p("max")),
       ViolationCode::StepMismatch => format!(
         "Value must be {} plus a multiple of {}.",
-        p("min"),
+        p("base"),
         p("step")
       ),
       ViolationCode::NotEqual => format!("Value must equal {}.", p("expected")),
@@ -349,6 +366,45 @@ impl Messages for English {
       ViolationCode::NoAlternatives => "No alternative is available.".into(),
       ViolationCode::UnboundRule => format!("Check `{}` is not available.", p("name")),
       ViolationCode::Custom(_) => "Value is invalid.".into(),
+    }
+  }
+}
+
+/// A catalogue of `%{name}` templates behind a lookup function: the shape of
+/// a rust-i18n locale file, so an app that has one needs no `Messages` impl
+/// of its own.
+///
+/// The function gets a message id (the violation's message key if it has
+/// one, then its code) and the locale, and returns the template. Params
+/// fill the `%{name}` placeholders. An id the function does not know falls
+/// back to [`English`].
+///
+/// ```
+/// use walrs_validation_poc::{Messages, StrRule, Templates, Validate};
+///
+/// let messages = Templates(|id: &str, locale: Option<&str>| match (id, locale) {
+///   ("too_short", Some("es")) => Some("Mínimo %{min} caracteres.".to_owned()),
+///   _ => None,
+/// });
+/// let violation = StrRule::MinLength(3).validate("a").unwrap_err();
+/// assert_eq!(messages.render(&violation, Some("es")), "Mínimo 3 caracteres.");
+/// ```
+pub struct Templates<F>(pub F);
+
+impl<F: Fn(&str, Option<&str>) -> Option<String>> Messages for Templates<F> {
+  fn render(&self, v: &Violation, locale: Option<&str>) -> String {
+    if let Some(message) = v.explicit_message() {
+      return message.to_owned();
+    }
+    let template = v
+      .message_key()
+      .and_then(|key| (self.0)(key, locale))
+      .or_else(|| (self.0)(v.code().as_str(), locale));
+    match template {
+      Some(template) => v.params().fold(template, |text, (name, param)| {
+        text.replace(&format!("%{{{name}}}"), &param.to_string())
+      }),
+      None => English.render(v, locale),
     }
   }
 }
@@ -546,8 +602,10 @@ impl FieldViolations {
     self.0.iter()
   }
 
-  /// Records a single violation at `path`.
-  pub fn push(&mut self, path: Path, violation: Violation) {
+  /// Records a single violation at `path`, extended by the violation's own
+  /// path (`tags` and `[1]` make `tags[1]`).
+  pub fn push(&mut self, path: Path, mut violation: Violation) {
+    let path = std::mem::take(&mut violation.path).prefixed(&path);
     self.0.push(FieldViolation { path, violation });
   }
 

@@ -1,7 +1,7 @@
 //! String leaves (D1, D2). One type, `StrRule`, is both the wire format and
 //! the thing that runs.
 
-use crate::rules::{Rules, Validate};
+use crate::rules::{Rules, Validatable, Validate};
 use crate::violation::{Param, Violation, ViolationCode};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::HashMap;
@@ -403,6 +403,10 @@ impl Validate<str> for StrRule {
       },
     }
   }
+}
+
+impl Validatable for String {
+  type Rule = StrRule;
 }
 
 // `String` fields validate through the same leaves.

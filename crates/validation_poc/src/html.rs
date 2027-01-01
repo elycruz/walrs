@@ -19,6 +19,10 @@ pub trait ToHtmlAttributes {
   fn html_attributes(&self, out: &mut Vec<Attribute>);
 }
 
+/// Not an attribute: carries a step's base to `merge`, which decides whether
+/// the browser would count from an equivalent one.
+const STEP_BASE: &str = "\0step-base";
+
 /// Matches any value with at least one non-whitespace character.
 const NOT_BLANK_PATTERN: &str = r"[\s\S]*\S[\s\S]*";
 
@@ -51,9 +55,9 @@ impl<N: Number> ToHtmlAttributes for NumRule<N> {
         out.push(("min", min.to_string()));
         out.push(("max", max.to_string()));
       }
-      NumRule::Step { min, step } => {
-        out.push(("min", min.to_string()));
+      NumRule::Step { base, step } => {
         out.push(("step", step.to_string()));
+        out.push((STEP_BASE, base.to_string()));
       }
       NumRule::Equals(_) | NumRule::OneOf(_) => {}
     }
@@ -62,7 +66,7 @@ impl<N: Number> ToHtmlAttributes for NumRule<N> {
 
 impl<L: ToHtmlAttributes> Rules<L> {
   /// The attributes for the rules that always apply: leaves reached
-  /// through `All` and `WithMessage`. `Any`, `Not` and `When` emit nothing.
+  /// through `All`, `ReportAll` and `WithMessage`. `Any`, `Not` and `When` emit nothing.
   pub fn html_attributes(&self) -> Vec<Attribute> {
     let mut raw = Vec::new();
     self.collect_attributes(&mut raw);
@@ -74,6 +78,7 @@ impl<L: ToHtmlAttributes> Rules<L> {
       Rules::Rule(leaf) => leaf.html_attributes(out),
       Rules::All(rules) => rules.iter().for_each(|rules| rules.collect_attributes(out)),
       Rules::WithMessage { rules, .. } => rules.collect_attributes(out),
+      Rules::ReportAll(rules) => rules.collect_attributes(out),
       Rules::Any(_) | Rules::Not(_) | Rules::When { .. } => {}
     }
   }
@@ -81,7 +86,8 @@ impl<L: ToHtmlAttributes> Rules<L> {
 
 /// An element takes each attribute once. Several patterns become one that
 /// requires all of them; any other attribute given two different values is
-/// left out, and `step` goes with its `min`.
+/// left out. The browser counts steps from `min`, or from zero without one,
+/// so `step` is kept only when that base is on the rule's own.
 fn merge(raw: Vec<Attribute>) -> Vec<Attribute> {
   let mut out: Vec<Attribute> = Vec::new();
   let mut dropped: Vec<&'static str> = Vec::new();
@@ -101,10 +107,29 @@ fn merge(raw: Vec<Attribute>) -> Vec<Attribute> {
       }
     }
   }
-  if dropped.contains(&"min") {
-    out.retain(|(name, _)| *name != "step");
+  let mut take = |name| {
+    let i = out.iter().position(|(n, _)| *n == name)?;
+    Some(out.remove(i).1)
+  };
+  let base = take(STEP_BASE);
+  if let Some(step) = take("step") {
+    let min = out.iter().find(|(n, _)| *n == "min").map(|(_, v)| &**v);
+    if base.is_some_and(|base| same_steps(&base, min.unwrap_or("0"), &step)) {
+      out.push(("step", step));
+    }
   }
   out
+}
+
+/// Whether counting by `step` from `a` and from `b` lands on the same values.
+fn same_steps(a: &str, b: &str, step: &str) -> bool {
+  if a == b {
+    return true;
+  }
+  match (a.parse::<f64>(), b.parse::<f64>(), step.parse::<f64>()) {
+    (Ok(a), Ok(b), Ok(step)) => a.is_on_step(b, step),
+    _ => false,
+  }
 }
 
 impl<T: ?Sized, L: ToHtmlAttributes> Field<T, L> {
@@ -114,8 +139,8 @@ impl<T: ?Sized, L: ToHtmlAttributes> Field<T, L> {
     if self.presence == Presence::Required {
       out.push(("required", String::new()));
     }
-    if let Some(ruleset) = &self.rules {
-      out.extend(ruleset.rules.html_attributes());
+    if let Some(rules) = &self.rules {
+      out.extend(rules.html_attributes());
     }
     out
   }

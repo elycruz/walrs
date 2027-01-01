@@ -1,0 +1,17 @@
+[package]
+name = "walrs_validation_poc_derive"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.89"
+description = "Proof of concept: derive macro for walrs_validation_poc's Fieldset (issue #376). Not for publication."
+license = "Elastic-2.0"
+publish = false
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2 = "1"
+quote = "1"
+regex = "1.3.1"
+syn = { version = "2", features = ["full"] }

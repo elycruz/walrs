@@ -5,8 +5,11 @@ use serde_json::json;
 use std::sync::LazyLock;
 use walrs_validation_poc::*;
 
-fn code(result: Result<(), Violation>) -> Option<ViolationCode> {
-  result.err().map(|violation| violation.code())
+/// The code of the first violation, from a rule (one violation) or from
+/// rules (a list).
+fn code<E: Into<Violations>>(result: Result<(), E>) -> Option<ViolationCode> {
+  let violations: Violations = result.err()?.into();
+  violations.first().map(Violation::code)
 }
 
 fn codes(result: Result<(), Violations>) -> Vec<ViolationCode> {
@@ -14,6 +17,14 @@ fn codes(result: Result<(), Violations>) -> Vec<ViolationCode> {
     .err()
     .map(|violations| violations.iter().map(Violation::code).collect())
     .unwrap_or_default()
+}
+
+/// The one violation a failing value produced.
+fn only(result: Result<(), Violations>) -> Violation {
+  let mut violations = result.unwrap_err().into_iter();
+  let violation = violations.next().unwrap();
+  assert!(violations.next().is_none());
+  violation
 }
 
 // ---------------------------------------------------------------------------
@@ -32,13 +43,12 @@ fn a_rule_tree_reports_its_first_failure() {
   assert!(rules.validate("user@example.com").is_ok());
 }
 
-/// A ruleset is told at construction whether to report the first violation
-/// or every one.
+/// A tree stops at its first violation, or reports every one once it is
+/// told to `report_all`.
 #[test]
-fn ruleset_reports_first_or_all_violations() {
-  let rules = Rules::from(StrRule::MinLength(5)).and(StrRule::Email(Default::default()));
-  let all = Ruleset::new(rules.clone(), false);
-  let first = Ruleset::new(rules.clone(), true);
+fn rules_report_first_or_all_violations() {
+  let first = Rules::from(StrRule::MinLength(5)).and(StrRule::Email(Default::default()));
+  let all = first.clone().report_all();
 
   assert_eq!(
     codes(all.validate("a")),
@@ -49,43 +59,45 @@ fn ruleset_reports_first_or_all_violations() {
   assert!(all.validate("user@example.com").is_ok());
   assert!(first.validate("user@example.com").is_ok());
 
-  // Without an explicit choice, the default applies.
+  assert!(all.reports_all() && !first.reports_all());
+  assert_eq!(all.clone().report_all(), all);
+
+  // It is a node like any other: one part of a tree can report everything
+  // it finds, and the tree around it still stops there.
+  let mixed = Rules::from(StrRule::MaxLength(9))
+    .and(all)
+    .and(StrRule::MaxLength(0));
   assert_eq!(
-    Ruleset::<StrRule>::from(rules).stop_on_first,
-    DEFAULT_STOP_ON_FIRST
-  );
-  assert_eq!(
-    Ruleset::<StrRule>::from(StrRule::NotBlank),
-    Ruleset::new(StrRule::NotBlank.into(), DEFAULT_STOP_ON_FIRST)
+    codes(mixed.validate("a")),
+    [ViolationCode::TooShort, ViolationCode::TypeMismatch]
   );
 }
 
 #[test]
-fn ruleset_collects_through_every_combinator() {
+fn rules_collect_through_every_combinator() {
   let short = || Rules::from(StrRule::MinLength(5)).and(StrRule::ExactLength(9));
 
   // `Any`: every alternative's failures, or only the first alternative's.
   let any = short().or(StrRule::Email(Default::default()));
   assert_eq!(
-    codes(Ruleset::new(any.clone(), false).validate("a")),
+    codes(any.clone().report_all().validate("a")),
     [
       ViolationCode::TooShort,
       ViolationCode::TooShort,
       ViolationCode::TypeMismatch
     ]
   );
+  assert_eq!(codes(any.clone().validate("a")), [ViolationCode::TooShort]);
+  assert!(any.validate("a@b.co").is_ok());
   assert_eq!(
-    codes(Ruleset::new(any.clone(), true).validate("a")),
-    [ViolationCode::TooShort]
-  );
-  assert!(Ruleset::new(any, false).validate("a@b.co").is_ok());
-  assert_eq!(
-    codes(Ruleset::new(Rules::<StrRule>::Any(vec![]), false).validate("a")),
+    codes(Rules::<StrRule>::Any(vec![]).validate("a")),
     [ViolationCode::NoAlternatives]
   );
 
   // `WithMessage` relabels every violation of its inner tree.
-  let err = Ruleset::new(short().with_message("Bad code."), false)
+  let err = short()
+    .with_message("Bad code.")
+    .report_all()
     .validate("a")
     .unwrap_err();
   assert_eq!(err.len(), 2);
@@ -96,40 +108,113 @@ fn ruleset_collects_through_every_combinator() {
   );
 
   // `When` collects from whichever branch runs; `Not` yields one violation.
-  let when = short().when_else(StrRule::MaxLength(3), short());
+  let when = short()
+    .when_else(StrRule::MaxLength(3), short())
+    .report_all();
+  assert_eq!(codes(when.clone().validate("a")).len(), 2);
+  assert_eq!(codes(when.validate("abcd")).len(), 2);
   assert_eq!(
-    codes(Ruleset::new(when.clone(), false).validate("a")).len(),
-    2
-  );
-  assert_eq!(codes(Ruleset::new(when, false).validate("abcd")).len(), 2);
-  assert_eq!(
-    codes(Ruleset::new(short().not(), false).validate("123456789")),
+    codes(short().not().validate("123456789")),
     [ViolationCode::NegationFailed]
   );
-  assert!(Ruleset::new(short().not(), false).validate("a").is_ok());
+  assert!(short().not().validate("a").is_ok());
 }
 
-/// The choice is part of the wire format, and defaults when left out.
+/// `merge` joins two trees as if their rules had been written in one list.
 #[test]
-fn ruleset_round_trips_with_its_option() {
-  let ruleset = Ruleset::new(StrRule::MinLength(3).into(), true);
-  let json = serde_json::to_value(&ruleset).unwrap();
+fn rule_trees_merge() {
+  let base = Rules::from(StrRule::NotBlank).and(StrRule::MaxLength(5));
+  let extra = Rules::from(StrRule::MinLength(3)).and(StrRule::Email(Default::default()));
+
+  // `and` keeps the second tree as one item; `merge` flattens both.
+  let merged = base.clone().merge(extra.clone());
+  assert_eq!(
+    merged,
+    Rules::All(vec![
+      StrRule::NotBlank.into(),
+      StrRule::MaxLength(5).into(),
+      StrRule::MinLength(3).into(),
+      StrRule::Email(Default::default()).into(),
+    ])
+  );
+  assert!(matches!(base.clone().and(extra.clone()), Rules::All(items) if items.len() == 3));
+  assert_eq!(codes(merged.validate("ab")), [ViolationCode::TooShort]);
+
+  // A single rule or a non-`All` tree is one item.
+  let any = Rules::from(StrRule::Equals("a".into())).or(StrRule::Equals("b".into()));
+  assert_eq!(
+    Rules::from(StrRule::NotBlank).merge(any.clone()),
+    Rules::All(vec![StrRule::NotBlank.into(), any])
+  );
+  assert_eq!(
+    Rules::from(StrRule::NotBlank).merge(StrRule::MaxLength(5)),
+    base
+  );
+
+  // If either tree reports all, the merged tree does, over all its rules.
+  for merged in [
+    base.clone().report_all().merge(extra.clone()),
+    base.clone().merge(extra.clone().report_all()),
+    base.clone().report_all().merge(extra.report_all()),
+  ] {
+    assert!(merged.reports_all());
+    assert_eq!(
+      codes(merged.validate("toolong")),
+      [ViolationCode::TooLong, ViolationCode::TypeMismatch]
+    );
+  }
+}
+
+/// `report_all` reaches every depth: through each combinator, into a
+/// collection's items, and into the items of a collection inside it.
+#[test]
+fn report_all_trickles_all_the_way_down() {
+  let digits = || Rules::from(NumRule::Min(5)).and(NumRule::Equals(7));
+  let rows = Rules::from(CollectionRule::ExactLength(1))
+    .and(CollectionRule::Each(digits()))
+    .with_message_key("row");
+  let grid = Rules::from(CollectionRule::MaxLength(1))
+    .and(Rules::from(CollectionRule::Each(rows)).when(CollectionRule::MinLength(1)));
+  let value = vec![vec![1, 7], vec![2]];
+
+  let found = |result: Result<(), Violations>| -> Vec<String> {
+    result
+      .unwrap_err()
+      .iter()
+      .map(|v| format!("{} {}", v.path(), v.code().as_str()))
+      .collect()
+  };
+  assert_eq!(found(grid.validate(&value)), [" too_long"]);
+  assert_eq!(
+    found(grid.report_all().validate(&value)),
+    [
+      " too_long",
+      "[0] too_long",
+      "[0][0] range_underflow",
+      "[0][0] not_equal",
+      "[1][0] range_underflow",
+      "[1][0] not_equal",
+    ]
+  );
+}
+
+/// The choice is part of the tree, so it is on the wire with it.
+#[test]
+fn report_all_round_trips() {
+  let rules = Rules::from(StrRule::MinLength(3)).report_all();
+  let json = serde_json::to_value(&rules).unwrap();
   assert_eq!(
     json,
-    json!({"rules": {"type": "min_length", "config": 3}, "stop_on_first": true})
+    json!({"type": "report_all", "config": {"type": "min_length", "config": 3}})
   );
   assert_eq!(
-    serde_json::from_value::<Ruleset<StrRule>>(json).unwrap(),
-    ruleset
+    serde_json::from_value::<Rules<StrRule>>(json).unwrap(),
+    rules
   );
+  assert_eq!(rules.html_attributes(), attrs(&[("minlength", "3")]));
+  assert!(rules.bind(&StrRegistry::new()).unwrap().reports_all());
 
-  let defaulted: Ruleset<StrRule> =
-    serde_json::from_value(json!({"rules": {"type": "not_blank"}})).unwrap();
-  assert_eq!(defaulted.stop_on_first, DEFAULT_STOP_ON_FIRST);
-
-  let violations = Ruleset::<StrRule>::from(StrRule::MinLength(3))
-    .validate("a")
-    .unwrap_err();
+  let violations = rules.validate("a").unwrap_err();
   assert_eq!(
     serde_json::to_value(violations.rendered(&English, None)).unwrap()[0]["message"],
     "Value length must be at least 3 (got 1)."
@@ -137,7 +222,7 @@ fn ruleset_round_trips_with_its_option() {
   assert_eq!((&violations).into_iter().count(), 1);
 }
 
-/// One trait: a leaf validates by itself, and a rule tree is a tree of leaves.
+/// A single rule validates by itself and returns its one violation.
 #[test]
 fn a_bare_leaf_validates() {
   assert_eq!(
@@ -184,7 +269,8 @@ fn any_not_when_compose() {
 
 #[test]
 fn numeric_rules_use_the_same_tree() {
-  let rules = Rules::from(NumRule::Max(100)).and(NumRule::Step { min: 0, step: 5 });
+  let rules =
+    Rules::from(NumRule::Range { min: 0, max: 100 }).and(NumRule::Step { base: 0, step: 5 });
   assert!(rules.validate(&50).is_ok());
   assert_eq!(
     code(rules.validate(&-5)),
@@ -231,32 +317,35 @@ fn userland_value_type_and_leaf() {
 // Leaf fixes carried into the port
 // ---------------------------------------------------------------------------
 
-/// C1, C2. A step counts from its `min`, as HTML's does.
+/// C1, C2. A step is alignment to a base, with no bound of its own.
 #[test]
-fn step_counts_from_min_and_never_panics() {
-  let odd = Rules::from(NumRule::Step { min: 1, step: 2 });
+fn step_aligns_to_its_base_and_never_panics() {
+  let odd = Rules::from(NumRule::Step { base: 1, step: 2 });
   assert!(odd.validate(&1).is_ok());
   assert!(odd.validate(&7).is_ok());
   assert_eq!(code(odd.validate(&4)), Some(ViolationCode::StepMismatch));
-  assert_eq!(code(odd.validate(&-1)), Some(ViolationCode::RangeUnderflow));
+  assert!(odd.validate(&-1).is_ok());
+  let err = only(odd.validate(&4));
+  assert_eq!(err.param("base"), Some(&Param::Int(1)));
+  assert_eq!(err.to_string(), "Value must be 1 plus a multiple of 2.");
 
   // No overflow at the extremes, and no panic on a step `bind` would reject.
   let wide = Rules::from(NumRule::Step {
-    min: i32::MIN,
+    base: i32::MIN,
     step: 2,
   });
   assert!(wide.validate(&(i32::MAX - 1)).is_ok());
   assert!(wide.validate(&i32::MAX).is_err());
   for step in [-1, 0] {
     let rules = Rules::from(NumRule::Step {
-      min: i32::MIN,
+      base: i32::MIN,
       step,
     });
     let _ = rules.validate(&i32::MIN);
     let _ = rules.validate(&i32::MAX);
   }
 
-  for (value, min, step, expected) in [
+  for (value, base, step, expected) in [
     (0.3, 0.0, 0.1, true),
     (0.7, 0.0, 0.1, true),
     (1e9, 0.0, 0.1, true),
@@ -270,13 +359,13 @@ fn step_counts_from_min_and_never_panics() {
     (f64::INFINITY, 0.0, 0.1, false),
     (f64::MAX, 0.0, f64::MIN_POSITIVE, false),
   ] {
-    let ok = Rules::from(NumRule::Step { min, step })
+    let ok = Rules::from(NumRule::Step { base, step })
       .validate(&value)
       .is_ok();
-    assert_eq!(ok, expected, "{value} from {min} step {step}");
+    assert_eq!(ok, expected, "{value} from {base} step {step}");
   }
 
-  for (value, min, step, expected) in [
+  for (value, base, step, expected) in [
     (0.3_f32, 0.0, 0.1, true),
     (0.7, 0.0, 0.1, true),
     (1_000_000.0, 0.0, 0.1, true),
@@ -287,10 +376,10 @@ fn step_counts_from_min_and_never_panics() {
     (f32::INFINITY, 0.0, 0.1, false),
     (f32::MAX, 0.0, f32::MIN_POSITIVE, false),
   ] {
-    let ok = Rules::from(NumRule::Step { min, step })
+    let ok = Rules::from(NumRule::Step { base, step })
       .validate(&value)
       .is_ok();
-    assert_eq!(ok, expected, "{value} from {min} step {step}");
+    assert_eq!(ok, expected, "{value} from {base} step {step}");
   }
 }
 
@@ -406,17 +495,17 @@ fn option_fields_are_defaulted() {
 
 #[test]
 fn numeric_rules_round_trip() {
-  let rules = Rules::from(NumRule::Step { min: 0, step: 5 }).or(NumRule::Equals(99));
+  let rules = Rules::from(NumRule::Step { base: 0, step: 5 }).or(NumRule::Equals(99));
   let text = serde_json::to_string(&rules).unwrap();
   assert_eq!(
     text,
-    r#"{"type":"any","config":[{"type":"step","config":{"min":0,"step":5}},{"type":"equals","config":99}]}"#
+    r#"{"type":"any","config":[{"type":"step","config":{"base":0,"step":5}},{"type":"equals","config":99}]}"#
   );
   assert_eq!(
     serde_json::from_str::<Rules<NumRule<i32>>>(&text).unwrap(),
     rules
   );
-  // HTML's rules: no step without a min.
+  // A step has no default base.
   assert!(
     serde_json::from_value::<Rules<NumRule<i32>>>(json!({"type": "step", "config": {"step": 5}}))
       .is_err()
@@ -449,7 +538,7 @@ fn config_errors_surface_at_parse_or_bind() {
   ));
   for step in [0.0, -0.5] {
     assert_eq!(
-      Rules::from(NumRule::Step { min: 0.0, step })
+      Rules::from(NumRule::Step { base: 0.0, step })
         .bind()
         .unwrap_err(),
       ConfigError::NonPositiveStep
@@ -484,7 +573,7 @@ fn named_checks_bind_from_the_registry() {
   let rules = parsed.bind(&reserved_names()).unwrap();
 
   assert!(rules.validate("alice").is_ok());
-  let err = rules.validate("root").unwrap_err();
+  let err = only(rules.validate("root"));
   assert_eq!(err.to_string(), "That name is reserved.");
   assert_eq!(err.code().as_str(), "reserved_name");
 }
@@ -523,9 +612,8 @@ fn unbound_named_checks_never_pass() {
 /// C5
 #[test]
 fn violations_carry_parameters() {
-  let err = Rules::from(StrRule::MinLength(3))
-    .validate("a")
-    .unwrap_err();
+  // A validator by itself returns its one violation.
+  let err = StrRule::MinLength(3).validate("a").unwrap_err();
   let v = &err;
   assert_eq!(v.code(), ViolationCode::TooShort);
   assert_eq!(v.param("min"), Some(&Param::Int(3)));
@@ -537,39 +625,44 @@ fn violations_carry_parameters() {
   );
 }
 
-/// The shape an app's i18n adapter takes: code and override key are message
-/// ids, params are arguments.
-struct Catalogue;
+/// An app's locale file, in the shape rust-i18n loads: dotted keys per
+/// locale, `%{name}` placeholders. No `Messages` impl is written for it.
+fn locale_file(key: &str, locale: Option<&str>) -> Option<String> {
+  let text = match (locale?, key) {
+    ("es", "validation.too_short.message") => "Mínimo %{min} caracteres (hay %{actual}).",
+    ("es", "validation.signup-password-short.message") => "La contraseña es demasiado corta.",
+    _ => return None,
+  };
+  Some(text.to_owned())
+}
 
-impl Messages for Catalogue {
-  fn render(&self, v: &Violation, locale: Option<&str>) -> String {
-    match (locale, v.message_key(), v.code().as_str()) {
-      (Some("es"), Some("signup-password-short"), _) => "La contraseña es demasiado corta.".into(),
-      (Some("es"), None, "too_short") => format!("Mínimo {} caracteres.", v.param("min").unwrap()),
-      _ => English.render(v, locale),
-    }
-  }
+fn catalogue() -> impl Messages {
+  Templates(|id: &str, locale: Option<&str>| {
+    locale_file(&format!("validation.{id}.message"), locale)
+  })
 }
 
 #[test]
 fn messages_come_from_the_apps_catalogue() {
-  let err = Rules::from(StrRule::MinLength(3))
-    .validate("a")
-    .unwrap_err();
+  // A validator by itself returns its one violation.
+  let err = StrRule::MinLength(3).validate("a").unwrap_err();
   let v = &err;
-  assert_eq!(Catalogue.render(v, Some("es")), "Mínimo 3 caracteres.");
   assert_eq!(
-    Catalogue.render(v, None),
+    catalogue().render(v, Some("es")),
+    "Mínimo 3 caracteres (hay 1)."
+  );
+  assert_eq!(
+    catalogue().render(v, None),
     "Value length must be at least 3 (got 1)."
   );
 
   // Rendered text is added only when a catalogue is supplied.
   assert_eq!(
-    serde_json::to_value(err.rendered(&Catalogue, Some("es"))).unwrap(),
+    serde_json::to_value(err.rendered(&catalogue(), Some("es"))).unwrap(),
     json!({
       "code": "too_short",
       "params": {"min": 3, "actual": 1},
-      "message": "Mínimo 3 caracteres."
+      "message": "Mínimo 3 caracteres (hay 1)."
     })
   );
 }
@@ -577,12 +670,12 @@ fn messages_come_from_the_apps_catalogue() {
 #[test]
 fn message_keys_make_overrides_translatable() {
   let rules = Rules::from(StrRule::MinLength(8)).with_message_key("signup-password-short");
-  let err = rules.validate("abc").unwrap_err();
+  let err = only(rules.validate("abc"));
   let v = &err;
 
   assert_eq!(v.message_key(), Some("signup-password-short"));
   assert_eq!(
-    Catalogue.render(v, Some("es")),
+    catalogue().render(v, Some("es")),
     "La contraseña es demasiado corta."
   );
   // The built-in catalogue does not know the key and uses its own text.
@@ -600,11 +693,100 @@ fn message_keys_make_overrides_translatable() {
 #[test]
 fn with_message_overrides_text_but_keeps_code_and_params() {
   let rules = Rules::from(StrRule::MinLength(8)).with_message("Password too short.");
-  let err = rules.validate("abc").unwrap_err();
+  let err = only(rules.validate("abc"));
   let v = &err;
   assert_eq!(v.to_string(), "Password too short.");
   assert_eq!(v.code(), ViolationCode::TooShort);
   assert_eq!(v.param("min"), Some(&Param::Int(8)));
+}
+
+// ---------------------------------------------------------------------------
+// "Each item": one tree mixes rules on a list with rules on its items
+// ---------------------------------------------------------------------------
+
+fn tag_rules() -> Rules<CollectionRule<StrRule>> {
+  Rules::from(CollectionRule::MinLength(1))
+    .and(CollectionRule::MaxLength(3))
+    .and(CollectionRule::Each(
+      Rules::from(StrRule::MinLength(2)).and(StrRule::pattern("^[a-z]+$").unwrap()),
+    ))
+}
+
+#[test]
+fn each_item_reports_the_items_index() {
+  let tags = |items: &[&str]| items.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+  let all = tag_rules().report_all();
+  let first = tag_rules();
+
+  assert!(all.validate(&tags(&["rust", "web"])).is_ok());
+  assert_eq!(codes(all.validate(&tags(&[]))), [ViolationCode::TooShort]);
+
+  let err = all.validate(&tags(&["ok", "X", "fine", "9"])).unwrap_err();
+  let found: Vec<_> = err
+    .iter()
+    .map(|v| (v.path().to_string(), v.code()))
+    .collect();
+  assert_eq!(
+    found,
+    [
+      (String::new(), ViolationCode::TooLong),
+      ("[1]".into(), ViolationCode::TooShort),
+      ("[1]".into(), ViolationCode::PatternMismatch),
+      ("[3]".into(), ViolationCode::TooShort),
+      ("[3]".into(), ViolationCode::PatternMismatch),
+    ]
+  );
+  assert_eq!(err.first().unwrap().param("actual"), Some(&Param::Int(4)));
+  assert_eq!(
+    serde_json::to_value(&err).unwrap()[1],
+    json!({"path": "[1]", "code": "too_short", "params": {"min": 2, "actual": 1}})
+  );
+
+  // Stop-on-first reaches into the items; a bare tree does the same.
+  assert_eq!(
+    codes(first.validate(&tags(&["X", "Y"]))),
+    [ViolationCode::TooShort]
+  );
+  let each = CollectionRule::Each(Rules::from(StrRule::MinLength(2)));
+  let violation = each.validate(&tags(&["ok", "X"])).unwrap_err();
+  assert_eq!(violation.path(), &Path::root().index(1));
+  assert!(each.validate(tags(&["ok"]).as_slice()).is_ok());
+
+  // It composes like any other leaf.
+  let none_blank = Rules::from(CollectionRule::Each(Rules::from(StrRule::NotBlank)));
+  assert!(none_blank.clone().not().validate(&tags(&[" "])).is_ok());
+  assert!(none_blank.not().validate(&tags(&["a"])).is_err());
+}
+
+#[test]
+fn each_item_round_trips_and_lands_on_field_paths() {
+  let json = serde_json::to_value(tag_rules()).unwrap();
+  assert_eq!(
+    json["config"][2],
+    json!({"type": "each", "config": {"type": "all", "config": [
+      {"type": "min_length", "config": 2},
+      {"type": "pattern", "config": "^[a-z]+$"}
+    ]}})
+  );
+  assert_eq!(
+    serde_json::from_value::<Rules<CollectionRule<StrRule>>>(json).unwrap(),
+    tag_rules()
+  );
+
+  // A field prefixes its name: `[1]` under `tags` is `tags[1]`.
+  let field =
+    Field::<[String], CollectionRule<StrRule>>::new("tags").rules(tag_rules().report_all());
+  let mut out = FieldViolations::new();
+  out.record(
+    Path::field(field.name),
+    field.validate(&["ok".to_owned(), "X".to_owned()]),
+  );
+  assert_eq!(out.at(&Path::field("tags").index(1)).count(), 2);
+  assert_eq!(
+    out.to_string(),
+    "tags[1]: Value length must be at least 2 (got 1).; \
+     tags[1]: Value does not match pattern ^[a-z]+$."
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -674,33 +856,38 @@ impl AsyncValidate<str> for NeverFree {
   }
 }
 
-/// The ruleset's option also decides how many async failures are reported.
+/// The async rules stop at their first failure unless the rules report all.
 #[tokio::test(flavor = "current_thread")]
-async fn async_rules_follow_the_rulesets_option() {
-  let field = |stop_on_first| {
+async fn async_rules_follow_the_rules_option() {
+  let field = |report_all| {
+    let rules = Rules::from(StrRule::MinLength(3));
     Field::<str, StrRule>::new("username")
-      .rules(Ruleset::new(StrRule::MinLength(3).into(), stop_on_first))
+      .rules(if report_all {
+        rules.report_all()
+      } else {
+        rules
+      })
       .async_rule(NameIsFree)
       .async_rule(NeverFree)
   };
 
   assert_eq!(
-    codes(field(false).validate_async("taken").await),
+    codes(field(true).validate_async("taken").await),
     [
       ViolationCode::Custom("name_taken"),
       ViolationCode::Custom("never_free")
     ]
   );
   assert_eq!(
-    codes(field(true).validate_async("taken").await),
+    codes(field(false).validate_async("taken").await),
     [ViolationCode::Custom("name_taken")]
   );
 
-  // A field with no sync rules uses the default.
+  // A field with no sync rules stops at the first, like any other.
   let bare = Field::<str, StrRule>::new("username")
     .async_rule(NameIsFree)
     .async_rule(NeverFree);
-  assert_eq!(codes(bare.validate_async("taken").await).len(), 2);
+  assert_eq!(codes(bare.validate_async("taken").await).len(), 1);
 }
 
 // ---------------------------------------------------------------------------
@@ -965,16 +1152,40 @@ fn not_blank_is_a_pattern_attribute() {
 #[test]
 fn numeric_rules_emit_html_attributes() {
   let quantity =
-    Rules::from(NumRule::Range { min: 1, max: 99 }).and(NumRule::Step { min: 1, step: 2 });
+    Rules::from(NumRule::Range { min: 1, max: 99 }).and(NumRule::Step { base: 1, step: 2 });
   assert_eq!(
     quantity.html_attributes(),
     attrs(&[("min", "1"), ("max", "99"), ("step", "2")])
   );
 
-  // Two different lower bounds cannot both be `min`; `step` counts from
-  // `min`, so it goes too. The browser is left laxer, never stricter.
-  let conflict = Rules::from(NumRule::Min(5)).and(NumRule::Step { min: 0, step: 2 });
-  assert_eq!(conflict.html_attributes(), attrs(&[]));
+  // The browser counts from `min`, or from zero without one. `step` is
+  // emitted only when that lands on the same values as the rule's base.
+  let step = |base, step| Rules::from(NumRule::Step { base, step });
+  assert_eq!(
+    Rules::from(NumRule::Min(10))
+      .and(step(0, 5))
+      .html_attributes(),
+    attrs(&[("min", "10"), ("step", "5")])
+  );
+  assert_eq!(step(0, 5).html_attributes(), attrs(&[("step", "5")]));
+  assert_eq!(step(10, 5).html_attributes(), attrs(&[("step", "5")]));
+  assert_eq!(step(1, 2).html_attributes(), attrs(&[]));
+  assert_eq!(
+    Rules::from(NumRule::Min(5))
+      .and(step(0, 2))
+      .html_attributes(),
+    attrs(&[("min", "5")])
+  );
+  // Two different steps cannot both be `step`.
+  assert_eq!(step(0, 2).and(step(0, 3)).html_attributes(), attrs(&[]));
+  assert_eq!(
+    Rules::from(NumRule::Step {
+      base: 0.5,
+      step: 0.25
+    })
+    .html_attributes(),
+    attrs(&[("step", "0.25")])
+  );
 }
 
 /// HTML has no `Any`, `Not` or `When`. They emit no attributes, and reach
@@ -1016,8 +1227,7 @@ fn conditional_rules_go_to_javascript_as_json() {
     json!({
       "name": "password",
       "required": true,
-      "rules": {"type": "min_length", "config": 8},
-      "stop_on_first": DEFAULT_STOP_ON_FIRST
+      "rules": {"type": "min_length", "config": 8}
     })
   );
 }
