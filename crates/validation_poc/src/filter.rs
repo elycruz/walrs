@@ -27,8 +27,20 @@ impl StrFilter {
         Cow::Owned(s) if s.trim().len() == s.len() => Cow::Owned(s),
         Cow::Owned(s) => Cow::Owned(s.trim().to_owned()),
       },
-      Self::Lowercase if value.chars().any(char::is_uppercase) => Cow::Owned(value.to_lowercase()),
-      Self::Uppercase if value.chars().any(char::is_lowercase) => Cow::Owned(value.to_uppercase()),
+      Self::Lowercase
+        if value
+          .chars()
+          .any(|c| c.to_lowercase().ne(std::iter::once(c))) =>
+      {
+        Cow::Owned(value.to_lowercase())
+      }
+      Self::Uppercase
+        if value
+          .chars()
+          .any(|c| c.to_uppercase().ne(std::iter::once(c))) =>
+      {
+        Cow::Owned(value.to_uppercase())
+      }
       Self::Lowercase | Self::Uppercase => value,
       Self::CollapseWhitespace => {
         let collapsed = value.split_whitespace().collect::<Vec<_>>().join(" ");

@@ -437,6 +437,10 @@ fn filters_borrow_when_nothing_changes() {
     StrFilter::Lowercase.apply(Cow::Borrowed("abc")),
     Cow::Borrowed(_)
   ));
+  assert!(matches!(
+    StrFilter::Uppercase.apply(Cow::Borrowed("ABC")),
+    Cow::Borrowed(_)
+  ));
   assert_eq!(
     StrFilter::apply_all(
       &[
@@ -448,6 +452,20 @@ fn filters_borrow_when_nothing_changes() {
     ),
     "hello world"
   );
+}
+
+#[test]
+fn filters_apply_unicode_case_mappings() {
+  use std::borrow::Cow;
+  for (filter, input, expected) in [
+    (StrFilter::Lowercase, "ǅ", "ǆ"),
+    (StrFilter::Uppercase, "ǅ", "Ǆ"),
+    (StrFilter::Lowercase, "İ", "i\u{307}"),
+    (StrFilter::Uppercase, "ß", "SS"),
+  ] {
+    assert_eq!(filter.apply(Cow::Borrowed(input)), expected);
+    assert_eq!(filter.apply(Cow::Owned(input.to_owned())), expected);
+  }
 }
 
 #[test]
