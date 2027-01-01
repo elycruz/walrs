@@ -92,6 +92,6 @@ impl<N: FromStr> Parse<str> for FromStrParse<N> {
     value
       .trim()
       .parse()
-      .map_err(|_| Violation::new(ViolationCode::NotANumber).with("input", value))
+      .map_err(|_| Violation::new(ViolationCode::BadInput).with("input", value))
   }
 }

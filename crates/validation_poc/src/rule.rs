@@ -1,34 +1,27 @@
 //! The combinator tree, generic over a leaf type (D1), and the single
 //! context-taking validation trait (D4).
 
-use crate::violation::{Violation, ViolationCode, Violations};
+use crate::violation::{MessageOverride, Violation, ViolationCode, Violations};
 use serde::{Deserialize, Serialize};
 
-/// Per-call settings for a validation run.
+/// Per-call settings for a validation run. Locale is not one of them:
+/// messages are rendered after validation, by a `Messages` catalogue.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Context<'a> {
-  /// Locale for checks and message catalogues that want one.
-  pub locale: Option<&'a str>,
+pub struct Context {
   /// Stop at the first violation instead of collecting all of them.
   pub stop_on_first: bool,
 }
 
-impl<'a> Context<'a> {
-  /// Collects every violation, no locale.
+impl Context {
+  /// Collects every violation.
   pub fn new() -> Self {
     Self::default()
   }
 
   pub fn fail_fast() -> Self {
     Self {
-      locale: None,
       stop_on_first: true,
     }
-  }
-
-  pub fn with_locale(mut self, locale: &'a str) -> Self {
-    self.locale = Some(locale);
-    self
   }
 }
 
@@ -37,18 +30,17 @@ impl<'a> Context<'a> {
 /// This is the only trait a value kind, or a user type, implements. The
 /// composition logic lives in [`Rule`] and is written once.
 pub trait Check<T: ?Sized> {
-  fn check(&self, value: &T, cx: &Context<'_>) -> Result<(), Violation>;
+  fn check(&self, value: &T, cx: &Context) -> Result<(), Violation>;
 }
 
 /// Validates a value, collecting violations according to the context.
 pub trait Validate<T: ?Sized> {
-  fn validate(&self, value: &T, cx: &Context<'_>) -> Result<(), Violations>;
+  fn validate(&self, value: &T, cx: &Context) -> Result<(), Violations>;
 }
 
 /// A tree of checks.
 ///
-/// `L` is the leaf type: a spec (plain data, serializable) or its compiled
-/// form. A leaf that does not apply to a value type cannot be put in that
+/// `L` is the leaf type. A leaf that does not apply to a value type cannot be put in that
 /// value's rule, because `Rule<L>: Validate<T>` needs `L: Check<T>`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "config", rename_all = "snake_case")]
@@ -68,7 +60,10 @@ pub enum Rule<L> {
     else_rule: Option<Box<Rule<L>>>,
   },
   /// Replaces the message of every violation the inner rule produces.
-  WithMessage { rule: Box<Rule<L>>, message: String },
+  WithMessage {
+    rule: Box<Rule<L>>,
+    message: MessageOverride,
+  },
   /// A single check.
   #[serde(untagged)]
   Leaf(L),
@@ -123,15 +118,24 @@ impl<L> Rule<L> {
     }
   }
 
-  pub fn with_message(self, message: impl Into<String>) -> Self {
+  /// Replaces the text of this rule's violations.
+  pub fn with_message(self, text: impl Into<String>) -> Self {
     Rule::WithMessage {
       rule: Box::new(self),
-      message: message.into(),
+      message: MessageOverride::Text(text.into()),
     }
   }
 
-  /// Converts every leaf, keeping the tree shape. Used to compile a spec
-  /// tree into its runtime form (D2); the first leaf error aborts.
+  /// Points this rule's violations at an entry in the app's own catalogue.
+  pub fn with_message_key(self, key: impl Into<String>) -> Self {
+    Rule::WithMessage {
+      rule: Box::new(self),
+      message: MessageOverride::Key(key.into()),
+    }
+  }
+
+  /// Converts every leaf, keeping the tree shape; the first leaf error
+  /// aborts. `bind` is built on this.
   pub fn try_map<M, E>(&self, f: &mut impl FnMut(&L) -> Result<M, E>) -> Result<Rule<M>, E> {
     fn boxed<L, M, E>(
       rule: &Rule<L>,
@@ -175,21 +179,37 @@ impl<L> Rule<L> {
   }
 
   /// `true` if the rule passes; stops at the first violation.
-  pub fn passes<T: ?Sized>(&self, value: &T, cx: &Context<'_>) -> bool
+  pub fn passes<T: ?Sized>(&self, value: &T) -> bool
   where
     L: Check<T>,
   {
-    let cx = Context {
-      stop_on_first: true,
-      ..*cx
-    };
     let mut out = Violations::new();
-    self.run(value, &cx, &mut out);
+    self.run(value, &Context::fail_fast(), &mut out);
     out.is_empty()
   }
 
+  /// Whether the rule passes, for `Not` and `When`. If a check could not run
+  /// (an unbound named check), that violation goes to `out` and the answer
+  /// is `None`, so a negation or a condition cannot turn it into a pass.
+  fn probe<T: ?Sized>(&self, value: &T, out: &mut Violations) -> Option<bool>
+  where
+    L: Check<T>,
+  {
+    let mut attempt = Violations::new();
+    self.run(value, &Context::fail_fast(), &mut attempt);
+    let passed = attempt.is_empty();
+    let mut faulted = false;
+    for violation in attempt {
+      if violation.code() == ViolationCode::UnboundCheck {
+        out.push(violation);
+        faulted = true;
+      }
+    }
+    if faulted { None } else { Some(passed) }
+  }
+
   /// The one traversal. Pushes violations into `out`.
-  fn run<T: ?Sized>(&self, value: &T, cx: &Context<'_>, out: &mut Violations)
+  fn run<T: ?Sized>(&self, value: &T, cx: &Context, out: &mut Violations)
   where
     L: Check<T>,
   {
@@ -231,7 +251,7 @@ impl<L> Rule<L> {
         }
       }
       Rule::Not(rule) => {
-        if rule.passes(value, cx) {
+        if rule.probe(value, out) == Some(true) {
           out.push(Violation::new(ViolationCode::NegationFailed));
         }
       }
@@ -239,13 +259,11 @@ impl<L> Rule<L> {
         condition,
         then_rule,
         else_rule,
-      } => {
-        if condition.passes(value, cx) {
-          then_rule.run(value, cx, out);
-        } else if let Some(rule) = else_rule {
-          rule.run(value, cx, out);
-        }
-      }
+      } => match (condition.probe(value, out), else_rule) {
+        (Some(true), _) => then_rule.run(value, cx, out),
+        (Some(false), Some(rule)) => rule.run(value, cx, out),
+        _ => {}
+      },
       Rule::WithMessage { rule, message } => {
         let mut inner = Violations::new();
         rule.run(value, cx, &mut inner);
@@ -259,7 +277,7 @@ impl<L> Rule<L> {
 }
 
 impl<T: ?Sized, L: Check<T>> Validate<T> for Rule<L> {
-  fn validate(&self, value: &T, cx: &Context<'_>) -> Result<(), Violations> {
+  fn validate(&self, value: &T, cx: &Context) -> Result<(), Violations> {
     let mut out = Violations::new();
     self.run(value, cx, &mut out);
     out.into_result()

@@ -25,6 +25,7 @@
 
 pub mod field;
 pub mod filter;
+pub mod html;
 pub mod number;
 pub mod rule;
 pub mod string;
@@ -32,12 +33,13 @@ pub mod violation;
 
 pub use field::{AsyncCheck, BoxFuture, Field, Fieldset, Presence, Validated};
 pub use filter::{FromStrParse, Parse, StrFilter};
+pub use html::{Attribute, HtmlConstraints};
 pub use number::{NumCheck, Number};
 pub use rule::{Check, Context, Rule, Validate};
 pub use string::{
-  ConfigError, EmailOptions, FnCheck, HostnameOptions, StrCheck, StrCheckSpec, StrRegistry,
+  ConfigError, EmailOptions, FnCheck, HostnameOptions, Named, Pattern, StrCheck, StrRegistry,
 };
 pub use violation::{
-  English, FieldViolation, FieldViolations, Messages, Param, Path, PathSegment, Violation,
-  ViolationCode, Violations,
+  English, FieldViolation, FieldViolations, MessageOverride, Messages, Param, Path, PathSegment,
+  Rendered, Violation, ViolationCode, Violations,
 };

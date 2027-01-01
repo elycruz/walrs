@@ -2,6 +2,8 @@
 
 use crate::rule::{Check, Context, Rule, Validate};
 use crate::violation::{FieldViolations, Violation, ViolationCode, Violations};
+use serde::ser::SerializeMap;
+use serde::{Serialize, Serializer};
 use std::future::Future;
 use std::ops::Deref;
 use std::pin::Pin;
@@ -23,8 +25,7 @@ pub type BoxFuture<'a, O> = Pin<Box<dyn Future<Output = O> + Send + 'a>>;
 /// It is a separate type from [`Rule`]: no sync method accepts one, so an
 /// async check cannot be skipped by calling the wrong method.
 pub trait AsyncCheck<T: ?Sized>: Send + Sync {
-  fn check<'a>(&'a self, value: &'a T, cx: &'a Context<'a>)
-  -> BoxFuture<'a, Result<(), Violation>>;
+  fn check<'a>(&'a self, value: &'a T, cx: &'a Context) -> BoxFuture<'a, Result<(), Violation>>;
 }
 
 /// One named input: presence, a sync rule, and async checks.
@@ -67,7 +68,7 @@ impl<T: ?Sized, L: Check<T>> Field<T, L> {
   }
 
   /// Validates a present value with the sync rule.
-  pub fn validate(&self, value: &T, cx: &Context<'_>) -> Result<(), Violations> {
+  pub fn validate(&self, value: &T, cx: &Context) -> Result<(), Violations> {
     match &self.rule {
       Some(rule) => rule.validate(value, cx),
       None => Ok(()),
@@ -75,7 +76,7 @@ impl<T: ?Sized, L: Check<T>> Field<T, L> {
   }
 
   /// Validates a possibly missing value: presence first, then the rule.
-  pub fn validate_option(&self, value: Option<&T>, cx: &Context<'_>) -> Result<(), Violations> {
+  pub fn validate_option(&self, value: Option<&T>, cx: &Context) -> Result<(), Violations> {
     match (value, self.presence) {
       (Some(value), _) => self.validate(value, cx),
       (None, Presence::Optional) => Ok(()),
@@ -84,7 +85,7 @@ impl<T: ?Sized, L: Check<T>> Field<T, L> {
   }
 
   /// Runs the sync rule, then, only if it passed, the async checks.
-  pub async fn validate_async(&self, value: &T, cx: &Context<'_>) -> Result<(), Violations>
+  pub async fn validate_async(&self, value: &T, cx: &Context) -> Result<(), Violations>
   where
     T: Sync,
     L: Sync,
@@ -100,6 +101,21 @@ impl<T: ?Sized, L: Check<T>> Field<T, L> {
       }
     }
     out.into_result()
+  }
+}
+
+/// The client-side description of a field: `{name, required, rule?}`. This
+/// is what a JavaScript validator receives; it carries the whole rule tree.
+/// Async checks are server-only and are not included.
+impl<T: ?Sized, L: Serialize> Serialize for Field<T, L> {
+  fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    let mut map = serializer.serialize_map(None)?;
+    map.serialize_entry("name", self.name)?;
+    map.serialize_entry("required", &(self.presence == Presence::Required))?;
+    if let Some(rule) = &self.rule {
+      map.serialize_entry("rule", rule)?;
+    }
+    map.end()
   }
 }
 
@@ -132,10 +148,10 @@ pub trait Fieldset: Sized {
   }
 
   /// Validates every field and any cross-field rules.
-  fn validate(&self, cx: &Context<'_>) -> Result<(), FieldViolations>;
+  fn validate(&self, cx: &Context) -> Result<(), FieldViolations>;
 
   /// Filters, validates, and marks the result as validated.
-  fn sanitize(self, cx: &Context<'_>) -> Result<Validated<Self>, FieldViolations> {
+  fn sanitize(self, cx: &Context) -> Result<Validated<Self>, FieldViolations> {
     let filtered = self.filter();
     filtered.validate(cx)?;
     Ok(Validated(filtered))

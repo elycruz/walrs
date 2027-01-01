@@ -1,5 +1,4 @@
-//! Numeric leaves (D1). The spec and the compiled form are the same type;
-//! compiling only checks the configuration.
+//! Numeric leaves (D1). Plain data; `bind` checks the configuration.
 
 use crate::rule::{Check, Context, Rule};
 use crate::string::ConfigError;
@@ -13,9 +12,10 @@ pub trait Number: Copy + PartialOrd + Display {
   fn to_param(self) -> Param;
   /// `false` for NaN and infinities; always `true` for integers.
   fn is_finite_number(self) -> bool;
-  fn is_zero(self) -> bool;
-  /// Whether `self` is a whole multiple of `step`. Never panics.
-  fn is_multiple_of_step(self, step: Self) -> bool;
+  /// Greater than zero.
+  fn is_positive(self) -> bool;
+  /// Whether `self` is `base` plus a whole multiple of `step`. Never panics.
+  fn is_on_step(self, base: Self, step: Self) -> bool;
 }
 
 macro_rules! impl_number_int {
@@ -25,13 +25,15 @@ macro_rules! impl_number_int {
         i128::try_from(self).map(Param::Int).unwrap_or_else(|_| Param::Str(self.to_string()))
       }
       fn is_finite_number(self) -> bool { true }
-      fn is_zero(self) -> bool { self == 0 }
-      fn is_multiple_of_step(self, step: Self) -> bool {
-        // `checked_rem` is `None` for a zero step and for `MIN % -1`;
-        // every integer is a multiple of -1.
-        match self.checked_rem(step) {
-          Some(rem) => rem == 0,
-          None => step != 0,
+      #[allow(unused_comparisons)]
+      fn is_positive(self) -> bool { self > 0 }
+      fn is_on_step(self, base: Self, step: Self) -> bool {
+        // Comparing remainders avoids `self - base`, which can overflow.
+        // `checked_rem_euclid` is `None` for a zero step and for `MIN % -1`;
+        // every integer is on a step of -1.
+        match (self.checked_rem_euclid(step), base.checked_rem_euclid(step)) {
+          (Some(a), Some(b)) => a == b,
+          _ => step != 0,
         }
       }
     }
@@ -47,15 +49,12 @@ macro_rules! impl_number_float {
     impl Number for $t {
       fn to_param(self) -> Param { Param::Float(self as f64) }
       fn is_finite_number(self) -> bool { self.is_finite() }
-      fn is_zero(self) -> bool { self == 0.0 }
-      fn is_multiple_of_step(self, step: Self) -> bool {
-        if !self.is_finite() || !step.is_finite() || step == 0.0 {
-          return false;
-        }
+      fn is_positive(self) -> bool { self > 0.0 }
+      fn is_on_step(self, base: Self, step: Self) -> bool {
         // Allow binary rounding (e.g. 0.3 / 0.1), but never half a step.
-        let q = self / step;
+        let q = (self - base) / step;
         let tolerance = (2.0 * <$t>::EPSILON * q.abs().max(1.0)).min(0.25);
-        (q - q.round()).abs() <= tolerance
+        q.is_finite() && step != 0.0 && (q - q.round()).abs() <= tolerance
       }
     }
   )*};
@@ -63,24 +62,25 @@ macro_rules! impl_number_float {
 
 impl_number_float!(f32, f64);
 
-/// A numeric check. Plain data, so it is its own spec.
+/// A numeric check. For a range, combine `Min` and `Max`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "config", rename_all = "snake_case")]
 pub enum NumCheck<N> {
   Min(N),
   Max(N),
-  Range { min: N, max: N },
-  Step(N),
+  /// The value must be `min`, `min + step`, `min + 2 * step`, ... This is
+  /// how HTML's `step` works: it counts from `min`, so a step cannot be
+  /// given without one, and it also enforces the lower bound.
+  Step {
+    min: N,
+    step: N,
+  },
   Equals(N),
   OneOf(Vec<N>),
 }
 
 impl<N: Number> NumCheck<N> {
-  /// Checks the configuration: finite operands, `min <= max`, non-zero step.
-  pub fn compile(&self) -> Result<Self, ConfigError>
-  where
-    N: Clone,
-  {
+  fn check_config(&self) -> Result<(), ConfigError> {
     let finite = |n: N, what| {
       if n.is_finite_number() {
         Ok(())
@@ -89,71 +89,62 @@ impl<N: Number> NumCheck<N> {
       }
     };
     match self {
-      Self::Min(n) => finite(*n, "min")?,
-      Self::Max(n) => finite(*n, "max")?,
-      Self::Equals(n) => finite(*n, "expected value")?,
-      Self::OneOf(items) => {
-        for n in items {
-          finite(*n, "allowed value")?;
-        }
-      }
-      Self::Range { min, max } => {
+      Self::Min(n) => finite(*n, "min"),
+      Self::Max(n) => finite(*n, "max"),
+      Self::Equals(n) => finite(*n, "expected value"),
+      Self::OneOf(items) => items.iter().try_for_each(|n| finite(*n, "allowed value")),
+      Self::Step { min, step } => {
         finite(*min, "min")?;
-        finite(*max, "max")?;
-        if min > max {
-          return Err(ConfigError::InvertedRange {
-            min: min.to_string(),
-            max: max.to_string(),
-          });
-        }
-      }
-      Self::Step(step) => {
         finite(*step, "step")?;
-        if step.is_zero() {
-          return Err(ConfigError::ZeroStep);
+        if step.is_positive() {
+          Ok(())
+        } else {
+          Err(ConfigError::NonPositiveStep)
         }
       }
     }
-    Ok(self.clone())
   }
 }
 
 impl<N: Number> Rule<NumCheck<N>> {
-  /// Checks every leaf's configuration.
-  pub fn compile(&self) -> Result<Self, ConfigError> {
-    self.try_map(&mut |leaf| leaf.compile())
+  /// Checks every leaf's configuration: finite operands, positive steps.
+  /// The numeric counterpart of `Rule::<StrCheck>::bind`.
+  pub fn bind(&self) -> Result<Self, ConfigError> {
+    self.try_map(&mut |leaf| leaf.check_config().map(|()| leaf.clone()))
   }
 }
 
 impl<N: Number> Check<N> for NumCheck<N> {
-  fn check(&self, value: &N, _cx: &Context<'_>) -> Result<(), Violation> {
+  fn check(&self, value: &N, _cx: &Context) -> Result<(), Violation> {
     let value = *value;
     let nan = || Violation::new(ViolationCode::NotANumber);
-    let under = |min: N| Violation::new(ViolationCode::RangeUnderflow).with("min", min.to_param());
-    let over = |max: N| Violation::new(ViolationCode::RangeOverflow).with("max", max.to_param());
+    let at_least = |min: N| match value.partial_cmp(&min) {
+      Some(Ordering::Less) => {
+        Err(Violation::new(ViolationCode::RangeUnderflow).with("min", min.to_param()))
+      }
+      Some(_) => Ok(()),
+      None => Err(nan()),
+    };
 
     match self {
-      Self::Min(min) => match value.partial_cmp(min) {
-        Some(Ordering::Less) => Err(under(*min)),
-        Some(_) => Ok(()),
-        None => Err(nan()),
-      },
+      Self::Min(min) => at_least(*min),
       Self::Max(max) => match value.partial_cmp(max) {
-        Some(Ordering::Greater) => Err(over(*max)),
+        Some(Ordering::Greater) => {
+          Err(Violation::new(ViolationCode::RangeOverflow).with("max", max.to_param()))
+        }
         Some(_) => Ok(()),
         None => Err(nan()),
       },
-      Self::Range { min, max } => match (value.partial_cmp(min), value.partial_cmp(max)) {
-        (None, _) | (_, None) => Err(nan()),
-        (Some(Ordering::Less), _) => Err(under(*min)),
-        (_, Some(Ordering::Greater)) => Err(over(*max)),
-        _ => Ok(()),
-      },
-      Self::Step(step) => {
-        if value.is_multiple_of_step(*step) {
+      Self::Step { min, step } => {
+        at_least(*min)?;
+        if value.is_on_step(*min, *step) {
           Ok(())
         } else {
-          Err(Violation::new(ViolationCode::StepMismatch).with("step", step.to_param()))
+          Err(
+            Violation::new(ViolationCode::StepMismatch)
+              .with("min", min.to_param())
+              .with("step", step.to_param()),
+          )
         }
       }
       Self::Equals(expected) => {

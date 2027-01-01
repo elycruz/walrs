@@ -14,12 +14,13 @@ committing to a rewrite.
 | Design point | Where | What it shows |
 |---|---|---|
 | D1 leaf-typed rule tree | `src/rule.rs`, `src/string.rs`, `src/number.rs` | `Rule<L>` with one traversal; `StrCheck`, `NumCheck<N>` leaves; a leaf on the wrong value type does not compile |
-| D2 spec and compile | `src/string.rs`, `src/number.rs` | `StrCheckSpec` is plain data and round-trips; `compile()` reports bad regexes, unknown named checks, inverted ranges and zero steps |
+| D2 the rule is its own wire format | `src/string.rs`, `src/number.rs` | `StrCheck` and `NumCheck<N>` serialize and deserialize directly; a bad regex is a parse error; `bind()` attaches named checks and rejects unknown names, non-finite numbers and non-positive steps |
 | D3 presence on the field | `src/field.rs` | `Presence::{Required, Optional}`; rules only see present values |
-| D4 one validation trait | `src/rule.rs` | `Validate::validate(&value, &Context)`; `Context` carries locale and stop-on-first |
+| D4 one validation trait | `src/rule.rs` | `Validate::validate(&value, &Context)`; `Context` carries stop-on-first |
 | D5 async as a separate type | `src/field.rs` | `AsyncCheck`, run by `Field::validate_async` after the sync rule passes |
-| D6 data-carrying violations | `src/violation.rs` | `ViolationCode` + params, `Messages` catalogue, `Path` / `FieldViolations` |
+| D6 data-carrying violations | `src/violation.rs` | `ViolationCode` + params, `Messages` catalogue, message keys, `rendered()`, `Path` / `FieldViolations` |
 | D7 filters and parsing | `src/filter.rs` | `StrFilter` (borrows when unchanged), `Parse` with a different output type |
+| Browser constraints | `src/html.rs`, `src/field.rs` | `html_attributes()` for pages without JavaScript; `Field` serializes to `{name, required, rule}` for pages with it |
 | D8 field and fieldset | `src/field.rs`, `tests/poc.rs` | `Field`, `Validated<T>`, and a hand-written `Fieldset` with nested, indexed and form-level paths |
 
 ```rust
@@ -32,14 +33,72 @@ assert!(rule.validate("hello", &Context::new()).is_ok());
 `tests/poc.rs` pins the behaviours the review found broken in
 `walrs_validation`, each labelled with its finding ID.
 
+## Messages and i18n
+
+The crate has no i18n dependency. A violation is a code plus typed params,
+and it serializes as exactly that (`{"code", "params"}`), with no English
+text baked in. An app plugs in its own library by implementing `Messages`
+once: `ViolationCode::as_str()` is the message id, the params are the
+arguments (numbers stay numbers, so plural rules work), and the locale is an
+argument to `render`. `errors.rendered(&catalogue, locale)` serializes with
+the text filled in.
+
+- `Rule::with_message("...")` sets literal text; `with_message_key("...")`
+  points at an entry in the app's catalogue, so an override can be translated.
+- `ViolationCode::Custom("name_taken")` gives each custom check its own id.
+- `Display` and the `English` catalogue are the fallback.
+
+## Browser constraints
+
+**Requirement:** the rules must be usable with the browser's Constraint
+Validation API: as HTML attributes where there is no JavaScript, and as data
+for a JavaScript validator that reports through `setCustomValidity` where
+there is. Violation codes mirror the `ValidityState` flags, including
+`TypeMismatch` and `BadInput`, so one client catalogue serves browser and
+server errors.
+
+| Check | HTML attribute | `ValidityState` flag / code |
+|---|---|---|
+| `Presence::Required` | `required` | `valueMissing` / `value_missing` |
+| `StrCheck::MinLength` | `minlength` | `tooShort` / `too_short` |
+| `StrCheck::MaxLength` | `maxlength` | `tooLong` / `too_long` |
+| `StrCheck::Pattern` | `pattern` | `patternMismatch` / `pattern_mismatch` |
+| `StrCheck::NotBlank` | `pattern="[\s\S]*\S[\s\S]*"` | `patternMismatch` in the browser, `value_missing` from the server |
+| `StrCheck::Email` | `type="email"` | `typeMismatch` / `type_mismatch` with `type: "email"` |
+| `NumCheck::Min` | `min` | `rangeUnderflow` / `range_underflow` |
+| `NumCheck::Max` | `max` | `rangeOverflow` / `range_overflow` |
+| `NumCheck::Step { min, step }` | `min` and `step` | `stepMismatch` / `step_mismatch` |
+| `FromStrParse` failure | none (the browser does this for `type="number"`) | `badInput` / `bad_input` |
+| `Equals`, `OneOf`, `Hostname`, named checks | none | JavaScript only |
+| `Any`, `Not`, `When` | none | JavaScript only |
+
+Decisions that follow from the requirement:
+
+- A step counts from its `min`, so `Step` carries one and enforces it.
+- A pattern must match the whole value.
+- There is no `ExactLength` or `Range`; they are a min and a max.
+- Attributes are never stricter than the server. What HTML cannot express
+  exactly is left out; two patterns are folded into one with a lookahead.
+- `serde_json::to_string(&field)` is what JavaScript gets. It holds the whole
+  rule, so a client validator does not need the attributes.
+
+Still to do for this requirement:
+
+- The JavaScript validator that walks the JSON rule and calls
+  `setCustomValidity` is not written. Named checks would map to functions
+  registered under the same name on the client.
+- `TypeMismatch` is only produced for email so far; URL is not ported.
+- Known differences: HTML counts length in UTF-16 units and this crate in
+  characters, so they differ for emoji; patterns are written in Rust regex
+  syntax, and one that is not also valid JavaScript will not work in the
+  browser; JavaScript's `\s` and Rust's `trim` disagree on U+FEFF and U+0085.
+
 ## What is left out
 
 - The derive (`#[derive(Fieldset)]`); the fieldset in the tests is written by
   hand, in the shape a derive would generate.
 - Date, URL, URI and IP rules; collection-length rules and an "each item"
   combinator.
-- `Display` on a violation always uses the English catalogue; a locale-aware
-  catalogue has to be called explicitly.
 - Benchmarks, fuzz targets, and any migration of the existing crates.
 
 ## Findings from building it
@@ -50,8 +109,9 @@ assert!(rule.validate("hello", &Context::new()).is_ok());
   user-defined leaf all go through it.
 - Making a `When` condition an ordinary rule removed the separate `Condition`
   type and its second evaluation path.
-- Every spec tree serializes, including `with_message` and `when`, in
-  `snake_case`, with defaulted option fields.
+- Every rule tree serializes, including `with_message` and `when`, in
+  `snake_case`, with defaulted option fields. Folding the spec type into
+  `StrCheck` left one type per value kind.
 - `Step` needed no special care to be safe once it lived behind a `Number`
   trait with one method per numeric family.
 - Structured paths made nested, indexed and form-level violations fall out of
@@ -71,7 +131,13 @@ assert!(rule.validate("hello", &Context::new()).is_ok());
 - `#[serde(default)]` inside the generic enum made the derive demand
   `L: Default`; it needed an explicit `serde(bound)`.
 - One rule cannot mix leaf kinds. A string rule that also wants a
-  user-defined leaf has to use `StrCheck::Custom` or a wrapper enum.
+  user-defined leaf has to use `StrCheck::custom` or a wrapper enum.
+- A deserialized named check has no function until `bind`. Run unbound, it
+  reports `UnboundCheck`, and `Not` and `When` pass that on instead of
+  treating it as a failed condition; inside an `Any`, another alternative can
+  still pass. "Every rule is runnable" is no longer a type-level guarantee.
+- Without `Range`, `Min(10)` and `Max(0)` in one rule is not detected as
+  unsatisfiable.
 - Rules on collection items are a loop in the fieldset, not a combinator.
 
 **Assessment**

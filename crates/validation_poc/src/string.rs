@@ -1,8 +1,9 @@
-//! String leaves: the plain-data spec and its compiled form (D1, D2).
+//! String leaves (D1, D2). One type, `StrCheck`, is both the wire format and
+//! the thing that runs.
 
 use crate::rule::{Check, Context, Rule};
 use crate::violation::{Param, Violation, ViolationCode};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::HashMap;
 use std::fmt;
 use std::net::{Ipv4Addr, Ipv6Addr};
@@ -58,35 +59,15 @@ impl Default for EmailOptions {
 }
 
 // ---------------------------------------------------------------------------
-// Spec (plain data)
+// Configuration errors, patterns and named checks
 // ---------------------------------------------------------------------------
 
-/// A string check as plain data: every variant serializes and deserializes.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", content = "config", rename_all = "snake_case")]
-pub enum StrCheckSpec {
-  /// Not empty and not whitespace-only.
-  NotBlank,
-  MinLength(usize),
-  MaxLength(usize),
-  ExactLength(usize),
-  /// A regex, compiled by [`Rule::compile`].
-  Pattern(String),
-  Equals(String),
-  OneOf(Vec<String>),
-  Email(#[serde(default)] EmailOptions),
-  Hostname(#[serde(default)] HostnameOptions),
-  /// A custom check, looked up by name in a [`StrRegistry`] at compile.
-  Named(String),
-}
-
-/// A mistake in a rule's configuration, reported once at compile.
+/// A mistake in a rule's configuration, reported by `Pattern::new` or `bind`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConfigError {
   InvalidPattern { pattern: String, error: String },
   UnknownCheck(String),
-  InvertedRange { min: String, max: String },
-  ZeroStep,
+  NonPositiveStep,
   InvalidNumber(&'static str),
 }
 
@@ -95,8 +76,7 @@ impl fmt::Display for ConfigError {
     match self {
       Self::InvalidPattern { pattern, error } => write!(f, "invalid pattern `{pattern}`: {error}"),
       Self::UnknownCheck(name) => write!(f, "no check registered under `{name}`"),
-      Self::InvertedRange { min, max } => write!(f, "range min {min} is greater than max {max}"),
-      Self::ZeroStep => f.write_str("step must not be zero"),
+      Self::NonPositiveStep => f.write_str("step must be greater than zero"),
       Self::InvalidNumber(what) => write!(f, "{what} must be a finite number"),
     }
   }
@@ -104,10 +84,116 @@ impl fmt::Display for ConfigError {
 
 impl std::error::Error for ConfigError {}
 
+/// A regex that must match the whole value, as the HTML `pattern` attribute
+/// does. Serializes as its source; deserializing compiles it, so a bad regex
+/// is a parse error.
+#[derive(Clone)]
+pub struct Pattern {
+  source: String,
+  regex: regex::Regex,
+}
+
+impl Pattern {
+  pub fn new(source: &str) -> Result<Self, ConfigError> {
+    let invalid = |e: regex::Error| ConfigError::InvalidPattern {
+      pattern: source.to_owned(),
+      error: e.to_string(),
+    };
+    // The source must be valid by itself: `a)|(b` would otherwise become
+    // valid, and wrong, once wrapped.
+    regex::Regex::new(source).map_err(invalid)?;
+    Ok(Self {
+      source: source.to_owned(),
+      regex: regex::Regex::new(&format!(r"\A(?:{source})\z")).map_err(invalid)?,
+    })
+  }
+
+  /// The pattern as written, without the whole-value anchors.
+  pub fn as_str(&self) -> &str {
+    &self.source
+  }
+
+  pub fn is_match(&self, value: &str) -> bool {
+    self.regex.is_match(value)
+  }
+}
+
+impl PartialEq for Pattern {
+  fn eq(&self, other: &Self) -> bool {
+    self.source == other.source
+  }
+}
+
+impl fmt::Debug for Pattern {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    write!(f, "Pattern({:?})", self.source)
+  }
+}
+
+impl Serialize for Pattern {
+  fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&self.source)
+  }
+}
+
+impl<'de> Deserialize<'de> for Pattern {
+  fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    let source = String::deserialize(deserializer)?;
+    Pattern::new(&source).map_err(serde::de::Error::custom)
+  }
+}
+
 /// A shared custom check on strings.
 pub type DynStrCheck = Arc<dyn Check<str> + Send + Sync>;
 
-/// Named custom string checks, for [`StrCheckSpec::Named`].
+/// A custom check, identified by name. Serializes as the name. A
+/// deserialized one has no function until [`Rule::bind`] attaches it; run
+/// before that, it reports [`ViolationCode::UnboundCheck`].
+#[derive(Clone)]
+pub struct Named {
+  name: String,
+  check: Option<DynStrCheck>,
+}
+
+impl Named {
+  pub fn name(&self) -> &str {
+    &self.name
+  }
+
+  pub fn is_bound(&self) -> bool {
+    self.check.is_some()
+  }
+}
+
+impl PartialEq for Named {
+  fn eq(&self, other: &Self) -> bool {
+    self.name == other.name
+  }
+}
+
+impl fmt::Debug for Named {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    let state = if self.is_bound() { "bound" } else { "unbound" };
+    write!(f, "Named({:?}, {state})", self.name)
+  }
+}
+
+impl Serialize for Named {
+  fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&self.name)
+  }
+}
+
+impl<'de> Deserialize<'de> for Named {
+  fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    Ok(Self {
+      name: String::deserialize(deserializer)?,
+      check: None,
+    })
+  }
+}
+
+/// Named custom string checks, for [`Rule::bind`].
 #[derive(Clone, Default)]
 pub struct StrRegistry(HashMap<String, DynStrCheck>);
 
@@ -129,96 +215,81 @@ impl StrRegistry {
 pub struct FnCheck<F>(pub F);
 
 impl<T: ?Sized, F: Fn(&T) -> Result<(), Violation>> Check<T> for FnCheck<F> {
-  fn check(&self, value: &T, _cx: &Context<'_>) -> Result<(), Violation> {
+  fn check(&self, value: &T, _cx: &Context) -> Result<(), Violation> {
     (self.0)(value)
   }
 }
 
-impl StrCheckSpec {
-  pub fn compile(&self, registry: &StrRegistry) -> Result<StrCheck, ConfigError> {
-    Ok(match self {
-      Self::NotBlank => StrCheck::NotBlank,
-      Self::MinLength(n) => StrCheck::MinLength(*n),
-      Self::MaxLength(n) => StrCheck::MaxLength(*n),
-      Self::ExactLength(n) => StrCheck::ExactLength(*n),
-      Self::Pattern(pattern) => {
-        StrCheck::Pattern(
-          regex::Regex::new(pattern).map_err(|e| ConfigError::InvalidPattern {
-            pattern: pattern.clone(),
-            error: e.to_string(),
-          })?,
-        )
-      }
-      Self::Equals(s) => StrCheck::Equals(s.clone()),
-      Self::OneOf(items) => StrCheck::OneOf(items.clone()),
-      Self::Email(opts) => StrCheck::Email(opts.clone()),
-      Self::Hostname(opts) => StrCheck::Hostname(opts.clone()),
-      Self::Named(name) => StrCheck::Custom(
-        registry
-          .0
-          .get(name)
-          .cloned()
-          .ok_or_else(|| ConfigError::UnknownCheck(name.clone()))?,
-      ),
-    })
-  }
-}
-
-impl Rule<StrCheckSpec> {
-  /// Compiles the whole tree. Config mistakes surface here, not per call.
-  pub fn compile(&self, registry: &StrRegistry) -> Result<Rule<StrCheck>, ConfigError> {
-    self.try_map(&mut |leaf| leaf.compile(registry))
-  }
-}
-
 // ---------------------------------------------------------------------------
-// Compiled form
+// The leaf
 // ---------------------------------------------------------------------------
 
-/// A string check ready to run.
-#[derive(Clone)]
+/// A string check. Every variant serializes and deserializes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "config", rename_all = "snake_case")]
 pub enum StrCheck {
+  /// Not empty and not whitespace-only.
   NotBlank,
+  /// Length in characters. For an exact length, combine with `MaxLength`.
   MinLength(usize),
   MaxLength(usize),
-  ExactLength(usize),
-  Pattern(regex::Regex),
+  Pattern(Pattern),
   Equals(String),
   OneOf(Vec<String>),
-  Email(EmailOptions),
-  Hostname(HostnameOptions),
-  Custom(DynStrCheck),
+  Email(#[serde(default)] EmailOptions),
+  Hostname(#[serde(default)] HostnameOptions),
+  /// A custom check, by name.
+  Named(Named),
 }
 
 impl StrCheck {
-  /// A custom check from a closure.
-  pub fn custom<F>(check: F) -> Self
+  /// A pattern check; the regex is compiled here.
+  pub fn pattern(source: &str) -> Result<Self, ConfigError> {
+    Pattern::new(source).map(StrCheck::Pattern)
+  }
+
+  /// A custom check from a closure. The name is what gets serialized.
+  pub fn custom<F>(name: impl Into<String>, check: F) -> Self
   where
     F: Fn(&str) -> Result<(), Violation> + Send + Sync + 'static,
   {
-    StrCheck::Custom(Arc::new(FnCheck(check)))
+    StrCheck::Named(Named {
+      name: name.into(),
+      check: Some(Arc::new(FnCheck(check))),
+    })
   }
 
-  /// A pattern check; the regex is compiled here.
-  pub fn pattern(pattern: &str) -> Result<Self, ConfigError> {
-    StrCheckSpec::Pattern(pattern.to_owned()).compile(&StrRegistry::new())
+  /// A custom check by name only, to be attached by [`Rule::bind`].
+  pub fn named(name: impl Into<String>) -> Self {
+    StrCheck::Named(Named {
+      name: name.into(),
+      check: None,
+    })
+  }
+
+  fn bind(&self, registry: &StrRegistry) -> Result<Self, ConfigError> {
+    match self {
+      StrCheck::Named(named) if !named.is_bound() => {
+        let check = registry
+          .0
+          .get(&named.name)
+          .cloned()
+          .ok_or_else(|| ConfigError::UnknownCheck(named.name.clone()))?;
+        Ok(StrCheck::Named(Named {
+          name: named.name.clone(),
+          check: Some(check),
+        }))
+      }
+      other => Ok(other.clone()),
+    }
   }
 }
 
-impl fmt::Debug for StrCheck {
-  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      Self::NotBlank => f.write_str("NotBlank"),
-      Self::MinLength(n) => write!(f, "MinLength({n})"),
-      Self::MaxLength(n) => write!(f, "MaxLength({n})"),
-      Self::ExactLength(n) => write!(f, "ExactLength({n})"),
-      Self::Pattern(re) => write!(f, "Pattern({:?})", re.as_str()),
-      Self::Equals(s) => write!(f, "Equals({s:?})"),
-      Self::OneOf(items) => write!(f, "OneOf({items:?})"),
-      Self::Email(opts) => write!(f, "Email({opts:?})"),
-      Self::Hostname(opts) => write!(f, "Hostname({opts:?})"),
-      Self::Custom(_) => f.write_str("Custom(<fn>)"),
-    }
+impl Rule<StrCheck> {
+  /// Attaches registry functions to named checks that have none. An unknown
+  /// name is an error here, not at validation time.
+  pub fn bind(&self, registry: &StrRegistry) -> Result<Self, ConfigError> {
+    self.try_map(&mut |leaf| leaf.bind(registry))
   }
 }
 
@@ -235,7 +306,7 @@ fn too_long(max: usize, actual: usize) -> Violation {
 }
 
 impl Check<str> for StrCheck {
-  fn check(&self, value: &str, cx: &Context<'_>) -> Result<(), Violation> {
+  fn check(&self, value: &str, cx: &Context) -> Result<(), Violation> {
     match self {
       Self::NotBlank => {
         if value.trim().is_empty() {
@@ -263,19 +334,11 @@ impl Check<str> for StrCheck {
           Ok(())
         }
       }
-      Self::ExactLength(expected) => {
-        let actual = value.chars().count();
-        match actual.cmp(expected) {
-          std::cmp::Ordering::Less => Err(too_short(*expected, actual)),
-          std::cmp::Ordering::Greater => Err(too_long(*expected, actual)),
-          std::cmp::Ordering::Equal => Ok(()),
-        }
-      }
-      Self::Pattern(re) => {
-        if re.is_match(value) {
+      Self::Pattern(pattern) => {
+        if pattern.is_match(value) {
           Ok(())
         } else {
-          Err(Violation::new(ViolationCode::PatternMismatch).with("pattern", re.as_str()))
+          Err(Violation::new(ViolationCode::PatternMismatch).with("pattern", pattern.as_str()))
         }
       }
       Self::Equals(expected) => {
@@ -296,7 +359,7 @@ impl Check<str> for StrCheck {
         if is_email(value, opts) {
           Ok(())
         } else {
-          Err(Violation::new(ViolationCode::InvalidEmail))
+          Err(Violation::new(ViolationCode::TypeMismatch).with("type", "email"))
         }
       }
       Self::Hostname(opts) => {
@@ -306,14 +369,17 @@ impl Check<str> for StrCheck {
           Err(Violation::new(ViolationCode::InvalidHostname))
         }
       }
-      Self::Custom(check) => check.check(value, cx),
+      Self::Named(named) => match &named.check {
+        Some(check) => check.check(value, cx),
+        None => Err(Violation::new(ViolationCode::UnboundCheck).with("name", named.name.as_str())),
+      },
     }
   }
 }
 
 // `String` fields validate through the same leaves.
 impl Check<String> for StrCheck {
-  fn check(&self, value: &String, cx: &Context<'_>) -> Result<(), Violation> {
+  fn check(&self, value: &String, cx: &Context) -> Result<(), Violation> {
     Check::<str>::check(self, value, cx)
   }
 }

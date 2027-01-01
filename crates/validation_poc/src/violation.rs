@@ -1,16 +1,23 @@
 //! Violations carry a code and parameters; text is rendered late (D6).
 
 use serde::ser::SerializeMap;
-use serde::{Serialize, Serializer};
+use serde::{Deserialize, Serialize, Serializer};
 use std::borrow::Cow;
 use std::fmt;
 
 /// What went wrong, independent of any wording.
+///
+/// The first nine mirror the flags of the browser's `ValidityState`, so a
+/// client can use one catalogue for browser and server errors.
 #[non_exhaustive]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ViolationCode {
   ValueMissing,
+  /// The value is not of the expected kind; the `type` param says which
+  /// (`"email"`).
+  TypeMismatch,
+  /// The raw input could not be converted at all (`"forty"` for a number).
+  BadInput,
   TooShort,
   TooLong,
   PatternMismatch,
@@ -19,14 +26,59 @@ pub enum ViolationCode {
   StepMismatch,
   NotEqual,
   NotOneOf,
-  InvalidEmail,
   InvalidHostname,
+  /// A NaN where a number was needed.
   NotANumber,
   /// A `Not` rule's inner rule passed.
   NegationFailed,
   /// An `Any` rule had no alternatives.
   NoAlternatives,
-  Custom,
+  /// A named check was run before `bind` attached its function.
+  UnboundCheck,
+  /// A custom check failed; the key identifies which one.
+  Custom(&'static str),
+}
+
+impl ViolationCode {
+  /// A stable key for catalogues and the wire: `"too_short"`, ... For
+  /// `Custom`, the key it carries.
+  pub fn as_str(&self) -> &'static str {
+    match self {
+      Self::ValueMissing => "value_missing",
+      Self::TypeMismatch => "type_mismatch",
+      Self::BadInput => "bad_input",
+      Self::TooShort => "too_short",
+      Self::TooLong => "too_long",
+      Self::PatternMismatch => "pattern_mismatch",
+      Self::RangeUnderflow => "range_underflow",
+      Self::RangeOverflow => "range_overflow",
+      Self::StepMismatch => "step_mismatch",
+      Self::NotEqual => "not_equal",
+      Self::NotOneOf => "not_one_of",
+      Self::InvalidHostname => "invalid_hostname",
+      Self::NotANumber => "not_a_number",
+      Self::NegationFailed => "negation_failed",
+      Self::NoAlternatives => "no_alternatives",
+      Self::UnboundCheck => "unbound_check",
+      Self::Custom(key) => key,
+    }
+  }
+}
+
+impl Serialize for ViolationCode {
+  fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(self.as_str())
+  }
+}
+
+/// A replacement for a violation's catalogue text.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageOverride {
+  /// Literal text, used as is.
+  Text(String),
+  /// A key into the app's own catalogue, so the override can be translated.
+  Key(String),
 }
 
 /// One parameter of a violation (a limit, the actual value, ...).
@@ -68,7 +120,7 @@ impl From<&str> for Param {
 pub struct Violation {
   code: ViolationCode,
   params: Vec<(&'static str, Param)>,
-  message: Option<String>,
+  message: Option<MessageOverride>,
 }
 
 impl Violation {
@@ -86,9 +138,15 @@ impl Violation {
     self
   }
 
-  /// Sets an explicit message, which wins over the catalogue.
-  pub fn with_message(mut self, message: impl Into<String>) -> Self {
-    self.message = Some(message.into());
+  /// Sets literal text, which wins over the catalogue.
+  pub fn with_message(mut self, text: impl Into<String>) -> Self {
+    self.message = Some(MessageOverride::Text(text.into()));
+    self
+  }
+
+  /// Points at an entry in the app's own catalogue.
+  pub fn with_message_key(mut self, key: impl Into<String>) -> Self {
+    self.message = Some(MessageOverride::Key(key.into()));
     self
   }
 
@@ -104,34 +162,73 @@ impl Violation {
     self.params.iter().map(|(k, v)| (*k, v))
   }
 
-  /// The explicit message, if one was attached with `with_message`.
+  /// The literal text attached with `with_message`, if any.
   pub fn explicit_message(&self) -> Option<&str> {
-    self.message.as_deref()
+    match &self.message {
+      Some(MessageOverride::Text(text)) => Some(text),
+      _ => None,
+    }
   }
 
-  pub(crate) fn set_message(&mut self, message: &str) {
-    self.message = Some(message.to_owned());
+  /// The catalogue key attached with `with_message_key`, if any.
+  pub fn message_key(&self) -> Option<&str> {
+    match &self.message {
+      Some(MessageOverride::Key(key)) => Some(key),
+      _ => None,
+    }
   }
+
+  pub(crate) fn set_message(&mut self, message: &MessageOverride) {
+    self.message = Some(message.clone());
+  }
+
+  /// This violation with its text rendered by `messages`, for serializing.
+  pub fn rendered<'a, M: Messages + ?Sized>(
+    &'a self,
+    messages: &'a M,
+    locale: Option<&'a str>,
+  ) -> Rendered<'a, Self, M> {
+    Rendered::new(self, messages, locale)
+  }
+}
+
+/// Writes `{path?, code, params, message? | message_key?}`. Without
+/// `rendered`, only an override is written: no catalogue text is baked in.
+fn write_violation<S: Serializer>(
+  path: Option<&Path>,
+  v: &Violation,
+  rendered: Option<&str>,
+  serializer: S,
+) -> Result<S::Ok, S::Error> {
+  struct Params<'a>(&'a [(&'static str, Param)]);
+  impl Serialize for Params<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+      let mut map = serializer.serialize_map(Some(self.0.len()))?;
+      for (k, v) in self.0 {
+        map.serialize_entry(k, v)?;
+      }
+      map.end()
+    }
+  }
+
+  let mut map = serializer.serialize_map(None)?;
+  if let Some(path) = path {
+    map.serialize_entry("path", path)?;
+  }
+  map.serialize_entry("code", &v.code)?;
+  map.serialize_entry("params", &Params(&v.params))?;
+  match (rendered, &v.message) {
+    (Some(text), _) => map.serialize_entry("message", text)?,
+    (None, Some(MessageOverride::Text(text))) => map.serialize_entry("message", text)?,
+    (None, Some(MessageOverride::Key(key))) => map.serialize_entry("message_key", key)?,
+    (None, None) => {}
+  }
+  map.end()
 }
 
 impl Serialize for Violation {
   fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-    struct Params<'a>(&'a [(&'static str, Param)]);
-    impl Serialize for Params<'_> {
-      fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut map = serializer.serialize_map(Some(self.0.len()))?;
-        for (k, v) in self.0 {
-          map.serialize_entry(k, v)?;
-        }
-        map.end()
-      }
-    }
-
-    let mut map = serializer.serialize_map(Some(3))?;
-    map.serialize_entry("code", &self.code)?;
-    map.serialize_entry("params", &Params(&self.params))?;
-    map.serialize_entry("message", &English.render(self, None))?;
-    map.end()
+    write_violation(None, self, None, serializer)
   }
 }
 
@@ -143,12 +240,74 @@ impl fmt::Display for Violation {
 
 impl std::error::Error for Violation {}
 
-/// Turns a violation into text for a locale.
+/// A violation, or a list of them, paired with a catalogue. Serializes like
+/// the wrapped value, with every `message` rendered for the locale.
+pub struct Rendered<'a, T: ?Sized, M: ?Sized> {
+  inner: &'a T,
+  messages: &'a M,
+  locale: Option<&'a str>,
+}
+
+impl<'a, T: ?Sized, M: ?Sized> Rendered<'a, T, M> {
+  fn new(inner: &'a T, messages: &'a M, locale: Option<&'a str>) -> Self {
+    Self {
+      inner,
+      messages,
+      locale,
+    }
+  }
+}
+
+impl<M: Messages + ?Sized> Serialize for Rendered<'_, Violation, M> {
+  fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    let text = self.messages.render(self.inner, self.locale);
+    write_violation(None, self.inner, Some(&text), serializer)
+  }
+}
+
+impl<M: Messages + ?Sized> Serialize for Rendered<'_, FieldViolation, M> {
+  fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    let text = self.messages.render(&self.inner.violation, self.locale);
+    write_violation(
+      Some(&self.inner.path),
+      &self.inner.violation,
+      Some(&text),
+      serializer,
+    )
+  }
+}
+
+impl<M: Messages + ?Sized> Serialize for Rendered<'_, Violations, M> {
+  fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.collect_seq(
+      self
+        .inner
+        .iter()
+        .map(|v| Rendered::new(v, self.messages, self.locale)),
+    )
+  }
+}
+
+impl<M: Messages + ?Sized> Serialize for Rendered<'_, FieldViolations, M> {
+  fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.collect_seq(
+      self
+        .inner
+        .iter()
+        .map(|fv| Rendered::new(fv, self.messages, self.locale)),
+    )
+  }
+}
+
+/// Turns a violation into text for a locale. This is the one place an app
+/// plugs in its i18n library: the code is the message id, the params are the
+/// arguments.
 pub trait Messages {
   fn render(&self, violation: &Violation, locale: Option<&str>) -> String;
 }
 
-/// Built-in English catalogue. An explicit message always wins.
+/// Built-in English catalogue. Literal override text always wins; an
+/// override key means nothing to it, so the built-in text is used.
 pub struct English;
 
 impl Messages for English {
@@ -172,15 +331,24 @@ impl Messages for English {
       ViolationCode::PatternMismatch => format!("Value does not match pattern {}.", p("pattern")),
       ViolationCode::RangeUnderflow => format!("Value must be at least {}.", p("min")),
       ViolationCode::RangeOverflow => format!("Value must be at most {}.", p("max")),
-      ViolationCode::StepMismatch => format!("Value must be a multiple of {}.", p("step")),
+      ViolationCode::StepMismatch => format!(
+        "Value must be {} plus a multiple of {}.",
+        p("min"),
+        p("step")
+      ),
       ViolationCode::NotEqual => format!("Value must equal {}.", p("expected")),
       ViolationCode::NotOneOf => format!("Value must be one of: {}.", p("allowed")),
-      ViolationCode::InvalidEmail => "Invalid email address.".into(),
+      ViolationCode::TypeMismatch => match v.param("type") {
+        Some(Param::Str(kind)) if kind == "email" => "Invalid email address.".into(),
+        _ => "Value is not of the expected type.".into(),
+      },
+      ViolationCode::BadInput => "Value could not be read.".into(),
       ViolationCode::InvalidHostname => "Invalid hostname.".into(),
       ViolationCode::NotANumber => "Value is not a valid number.".into(),
       ViolationCode::NegationFailed => "Value must not satisfy the negated rule.".into(),
       ViolationCode::NoAlternatives => "No alternative rule is available.".into(),
-      ViolationCode::Custom => "Value is invalid.".into(),
+      ViolationCode::UnboundCheck => format!("Check `{}` is not available.", p("name")),
+      ViolationCode::Custom(_) => "Value is invalid.".into(),
     }
   }
 }
@@ -222,6 +390,15 @@ impl Violations {
 
   pub(crate) fn append(&mut self, other: &mut Violations) {
     self.0.append(&mut other.0);
+  }
+
+  /// These violations with their text rendered by `messages`.
+  pub fn rendered<'a, M: Messages + ?Sized>(
+    &'a self,
+    messages: &'a M,
+    locale: Option<&'a str>,
+  ) -> Rendered<'a, Self, M> {
+    Rendered::new(self, messages, locale)
   }
 
   /// `Ok(())` when empty, otherwise `Err(self)`.
@@ -334,11 +511,16 @@ impl Serialize for Path {
 }
 
 /// A violation together with where it happened.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FieldViolation {
   pub path: Path,
-  #[serde(flatten)]
   pub violation: Violation,
+}
+
+impl Serialize for FieldViolation {
+  fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    write_violation(Some(&self.path), &self.violation, None, serializer)
+  }
 }
 
 /// All violations of a fieldset, as a flat list.
@@ -400,6 +582,15 @@ impl FieldViolations {
       .iter()
       .filter(move |fv| &fv.path == path)
       .map(|fv| &fv.violation)
+  }
+
+  /// These violations with their text rendered by `messages`.
+  pub fn rendered<'a, M: Messages + ?Sized>(
+    &'a self,
+    messages: &'a M,
+    locale: Option<&'a str>,
+  ) -> Rendered<'a, Self, M> {
+    Rendered::new(self, messages, locale)
   }
 
   pub fn into_result(self) -> Result<(), FieldViolations> {
