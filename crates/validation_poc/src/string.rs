@@ -1,7 +1,7 @@
 //! String leaves (D1, D2). One type, `StrCheck`, is both the wire format and
 //! the thing that runs.
 
-use crate::rule::{Check, Rule};
+use crate::rule::{Rule, Validate};
 use crate::violation::{Param, Violation, ViolationCode};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::HashMap;
@@ -163,7 +163,7 @@ impl<'de> Deserialize<'de> for Pattern {
 }
 
 /// A shared custom check on strings.
-pub type DynStrCheck = Arc<dyn Check<str> + Send + Sync>;
+pub type DynStrCheck = Arc<dyn Validate<str> + Send + Sync>;
 
 /// A custom check, identified by name. Serializes as the name. A
 /// deserialized one has no function until [`Rule::bind`] attaches it; run
@@ -230,11 +230,11 @@ impl StrRegistry {
   }
 }
 
-/// Adapts a closure to [`Check`].
+/// Adapts a closure to [`Validate`].
 pub struct FnCheck<F>(pub F);
 
-impl<T: ?Sized, F: Fn(&T) -> Result<(), Violation>> Check<T> for FnCheck<F> {
-  fn check(&self, value: &T) -> Result<(), Violation> {
+impl<T: ?Sized, F: Fn(&T) -> Result<(), Violation>> Validate<T> for FnCheck<F> {
+  fn validate(&self, value: &T) -> Result<(), Violation> {
     (self.0)(value)
   }
 }
@@ -325,8 +325,8 @@ fn too_long(max: usize, actual: usize) -> Violation {
     .with("actual", actual)
 }
 
-impl Check<str> for StrCheck {
-  fn check(&self, value: &str) -> Result<(), Violation> {
+impl Validate<str> for StrCheck {
+  fn validate(&self, value: &str) -> Result<(), Violation> {
     match self {
       Self::NotBlank => {
         if value.trim().is_empty() {
@@ -398,7 +398,7 @@ impl Check<str> for StrCheck {
         }
       }
       Self::Named(named) => match &named.check {
-        Some(check) => check.check(value),
+        Some(check) => check.validate(value),
         None => Err(Violation::new(ViolationCode::UnboundCheck).with("name", named.name.as_str())),
       },
     }
@@ -406,9 +406,9 @@ impl Check<str> for StrCheck {
 }
 
 // `String` fields validate through the same leaves.
-impl Check<String> for StrCheck {
-  fn check(&self, value: &String) -> Result<(), Violation> {
-    Check::<str>::check(self, value)
+impl Validate<String> for StrCheck {
+  fn validate(&self, value: &String) -> Result<(), Violation> {
+    Validate::<str>::validate(self, value)
   }
 }
 

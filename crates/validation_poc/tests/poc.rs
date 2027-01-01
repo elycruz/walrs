@@ -25,6 +25,16 @@ fn all_stops_at_the_first_failure() {
   assert!(rule.validate("user@example.com").is_ok());
 }
 
+/// One trait: a leaf validates by itself, and a rule is a tree of leaves.
+#[test]
+fn a_bare_leaf_validates() {
+  assert_eq!(
+    code(StrCheck::MinLength(5).validate("a")),
+    Some(ViolationCode::TooShort)
+  );
+  assert!(NumCheck::Max(10).validate(&3).is_ok());
+}
+
 #[test]
 fn any_not_when_compose() {
   let email_or_host =
@@ -75,7 +85,7 @@ fn numeric_rules_use_the_same_tree() {
   );
 }
 
-/// D1 / #344: a user type only needs a `Check` impl for its own leaf.
+/// D1 / #344: a user type only needs a `Validate` impl for its own leaf.
 #[test]
 fn userland_value_type_and_leaf() {
   struct UserId(u64);
@@ -83,8 +93,8 @@ fn userland_value_type_and_leaf() {
     NonZero,
     Below(u64),
   }
-  impl Check<UserId> for IdCheck {
-    fn check(&self, value: &UserId) -> Result<(), Violation> {
+  impl Validate<UserId> for IdCheck {
+    fn validate(&self, value: &UserId) -> Result<(), Violation> {
       let ok = match self {
         IdCheck::NonZero => value.0 != 0,
         IdCheck::Below(n) => value.0 < *n,

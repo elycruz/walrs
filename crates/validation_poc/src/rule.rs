@@ -4,15 +4,11 @@
 use crate::violation::{MessageOverride, Violation, ViolationCode};
 use serde::{Deserialize, Serialize};
 
-/// A single constraint on a value of type `T`.
+/// Validates a value of type `T`, stopping at the first violation.
 ///
-/// This is the only trait a value kind, or a user type, implements. The
-/// composition logic lives in [`Rule`] and is written once.
-pub trait Check<T: ?Sized> {
-  fn check(&self, value: &T) -> Result<(), Violation>;
-}
-
-/// Validates a value, stopping at the first violation.
+/// This is the only validation trait. A leaf type (`StrCheck`, `NumCheck`,
+/// or a user's own) implements it for one check; [`Rule`] implements it for
+/// a tree of them, and that composition logic is written once.
 pub trait Validate<T: ?Sized> {
   fn validate(&self, value: &T) -> Result<(), Violation>;
 }
@@ -20,7 +16,7 @@ pub trait Validate<T: ?Sized> {
 /// A tree of checks.
 ///
 /// `L` is the leaf type. A leaf that does not apply to a value type cannot be put in that
-/// value's rule, because `Rule<L>: Validate<T>` needs `L: Check<T>`.
+/// value's rule, because `Rule<L>: Validate<T>` needs `L: Validate<T>`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "config", rename_all = "snake_case")]
 #[serde(bound(serialize = "L: Serialize", deserialize = "L: Deserialize<'de>"))]
@@ -161,7 +157,7 @@ impl<L> Rule<L> {
   /// `true` if the rule passes.
   pub fn passes<T: ?Sized>(&self, value: &T) -> bool
   where
-    L: Check<T>,
+    L: Validate<T>,
   {
     self.run(value).is_ok()
   }
@@ -169,14 +165,14 @@ impl<L> Rule<L> {
   /// The one traversal. Returns the first violation.
   fn run<T: ?Sized>(&self, value: &T) -> Result<(), Violation>
   where
-    L: Check<T>,
+    L: Validate<T>,
   {
     // A check that could not run (an unbound named check) is not a "no":
     // `Not` and `When` pass it on instead of acting on it.
     let faulted = |v: &Violation| v.code() == ViolationCode::UnboundCheck;
 
     match self {
-      Rule::Leaf(leaf) => leaf.check(value),
+      Rule::Leaf(leaf) => leaf.validate(value),
       Rule::All(rules) => rules.iter().try_for_each(|rule| rule.run(value)),
       Rule::Any(rules) => {
         let mut first = None;
@@ -211,7 +207,7 @@ impl<L> Rule<L> {
   }
 }
 
-impl<T: ?Sized, L: Check<T>> Validate<T> for Rule<L> {
+impl<T: ?Sized, L: Validate<T>> Validate<T> for Rule<L> {
   fn validate(&self, value: &T) -> Result<(), Violation> {
     self.run(value)
   }

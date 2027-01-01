@@ -16,7 +16,7 @@ committing to a rewrite.
 | D1 leaf-typed rule tree | `src/rule.rs`, `src/string.rs`, `src/number.rs` | `Rule<L>` with one traversal; `StrCheck`, `NumCheck<N>` leaves; a leaf on the wrong value type does not compile |
 | D2 the rule is its own wire format | `src/string.rs`, `src/number.rs` | `StrCheck` and `NumCheck<N>` serialize and deserialize directly; a bad regex is a parse error; `bind()` attaches named checks and rejects unknown names, non-finite numbers, inverted ranges and non-positive steps |
 | D3 presence on the field | `src/field.rs` | `Presence::{Required, Optional}`; rules only see present values |
-| D4 one validation trait | `src/rule.rs` | `Validate::validate(&value) -> Result<(), Violation>`; a rule stops at its first failure, a fieldset reports one violation per failing value |
+| D4 one validation trait | `src/rule.rs` | `Validate::validate(&value) -> Result<(), Violation>`; implemented by leaves and by `Rule`, so a bare leaf validates without wrapping; a rule stops at its first failure, a fieldset reports one violation per failing value |
 | D5 async as a separate type | `src/field.rs` | `AsyncCheck`, run by `Field::validate_async` after the sync rule passes |
 | D6 data-carrying violations | `src/violation.rs` | `ViolationCode` + params, `Messages` catalogue, message keys, `rendered()`, `Path` / `FieldViolations` |
 | D7 filters and parsing | `src/filter.rs` | `StrFilter` (borrows when unchanged), `Parse` with a different output type |
@@ -145,7 +145,7 @@ Still to do for this requirement:
 - A value's rule reports only its first failure, so a form cannot show every
   problem with one field at once. There is no per-call context either; a
   rule that needs one (a clock for date rules, request state for a custom
-  check) would have to bring a parameter back to `Check::check`.
+  check) would have to bring a parameter back to `Validate::validate`.
 
 **Assessment**
 

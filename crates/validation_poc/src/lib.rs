@@ -35,7 +35,7 @@ pub use field::{AsyncCheck, BoxFuture, Field, Fieldset, Presence, Validated};
 pub use filter::{FromStrParse, Parse, StrFilter};
 pub use html::{Attribute, HtmlConstraints};
 pub use number::{NumCheck, Number};
-pub use rule::{Check, Rule, Validate};
+pub use rule::{Rule, Validate};
 pub use string::{
   ConfigError, EmailOptions, FnCheck, HostnameOptions, Named, Pattern, StrCheck, StrRegistry,
 };

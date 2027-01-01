@@ -1,6 +1,6 @@
 //! Fields, presence, async checks, and the fieldset contract (D3, D5, D8).
 
-use crate::rule::{Check, Rule, Validate};
+use crate::rule::{Rule, Validate};
 use crate::violation::{FieldViolations, Violation, ViolationCode};
 use serde::ser::SerializeMap;
 use serde::{Serialize, Serializer};
@@ -36,7 +36,7 @@ pub struct Field<T: ?Sized, L> {
   async_checks: Vec<Arc<dyn AsyncCheck<T>>>,
 }
 
-impl<T: ?Sized, L: Check<T>> Field<T, L> {
+impl<T: ?Sized, L: Validate<T>> Field<T, L> {
   /// A required field with no rule.
   pub fn new(name: &'static str) -> Self {
     Self {
