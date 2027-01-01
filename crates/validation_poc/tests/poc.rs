@@ -126,7 +126,31 @@ fn step_never_panics_and_handles_decimal_floats() {
     (1e9, 0.1, true),
     (2.5, 0.5, true),
     (0.35, 0.1, false),
+    (1_000_000_000.35, 0.1, false),
+    (-1_000_000_000.35, 0.1, false),
+    (1_000_000_000.31, 0.1, false),
+    (1_000_000_000_000_000.5, 1.0, false),
     (f64::NAN, 0.1, false),
+    (f64::INFINITY, 0.1, false),
+    (f64::MAX, f64::MIN_POSITIVE, false),
+  ] {
+    let ok = Rule::from(NumCheck::Step(step))
+      .validate(&value, &cx())
+      .is_ok();
+    assert_eq!(ok, expected, "{value} step {step}");
+  }
+
+  for (value, step, expected) in [
+    (0.3_f32, 0.1, true),
+    (0.7, 0.1, true),
+    (1_000_000.0, 0.1, true),
+    (0.35, 0.1, false),
+    (1_000_000.25, 1.0, false),
+    (5_000_000.5, 1.0, false),
+    (-5_000_000.5, 1.0, false),
+    (f32::NAN, 0.1, false),
+    (f32::INFINITY, 0.1, false),
+    (f32::MAX, f32::MIN_POSITIVE, false),
   ] {
     let ok = Rule::from(NumCheck::Step(step))
       .validate(&value, &cx())

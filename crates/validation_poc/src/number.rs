@@ -43,7 +43,7 @@ impl_number_int!(
 );
 
 macro_rules! impl_number_float {
-  ($($t:ty => $tol:expr),*) => {$(
+  ($($t:ty),*) => {$(
     impl Number for $t {
       fn to_param(self) -> Param { Param::Float(self as f64) }
       fn is_finite_number(self) -> bool { self.is_finite() }
@@ -52,16 +52,16 @@ macro_rules! impl_number_float {
         if !self.is_finite() || !step.is_finite() || step == 0.0 {
           return false;
         }
-        // Compare the quotient with its nearest integer, relative to its size,
-        // so 0.3 is a multiple of 0.1 despite binary rounding.
+        // Allow binary rounding (e.g. 0.3 / 0.1), but never half a step.
         let q = self / step;
-        (q - q.round()).abs() <= $tol * q.abs().max(1.0)
+        let tolerance = (2.0 * <$t>::EPSILON * q.abs().max(1.0)).min(0.25);
+        (q - q.round()).abs() <= tolerance
       }
     }
   )*};
 }
 
-impl_number_float!(f32 => 1e-5, f64 => 1e-9);
+impl_number_float!(f32, f64);
 
 /// A numeric check. Plain data, so it is its own spec.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
